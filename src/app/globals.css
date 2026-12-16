@@ -1,0 +1,125 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #1b1f23;
+  --bg-surface: #2d3844;
+  --bg-surface-dark: #202933;
+  --bg-surface-hover: #384554;
+  --border-outer: #161a1f;
+  --border-inner: #3a4654;
+  --text-primary: #d5d9dc;
+  --text-strong: #f0f3f5;
+  --text-muted: #929a9e;
+  --accent-blue: #2d6da3;
+  --accent-blue-hover: #377eba;
+  --accent-link: #4b8bc7;
+  --accent-green: #4caf50;
+  --accent-amber: #e5a93c;
+  --accent-red: #d9534f;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-open-sans), "Open Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    overflow-x: clip;
+    scroll-behavior: smooth;
+  }
+
+  * {
+    border-color: var(--border-inner);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* HLTV signature structural box */
+.hltv-box {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-outer);
+  border-radius: 2px;
+}
+
+.hltv-box-header {
+  background-color: var(--bg-surface-dark);
+  border-bottom: 1px solid var(--border-outer);
+  padding: 7px 12px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-primary);
+}
+
+.hltv-btn-primary {
+  background-color: var(--accent-blue);
+  color: #ffffff;
+  border: 1px solid #245782;
+  border-radius: 2px;
+  font-weight: 700;
+  font-size: 12px;
+  transition: background-color 120ms ease;
+}
+
+.hltv-btn-primary:hover:not(:disabled) {
+  background-color: var(--accent-blue-hover);
+}
+
+.hltv-btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.hltv-btn-secondary {
+  background-color: var(--bg-surface-dark);
+  color: var(--text-primary);
+  border: 1px solid var(--border-inner);
+  border-radius: 2px;
+  font-weight: 600;
+  font-size: 12px;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.hltv-btn-secondary:hover:not(:disabled) {
+  background-color: var(--bg-surface-hover);
+  border-color: var(--accent-link);
+}
+
+.hltv-input {
+  background-color: #1a222b;
+  color: var(--text-strong);
+  border: 1px solid var(--border-inner);
+  border-radius: 2px;
+  font-size: 12px;
+  padding: 6px 10px;
+  outline: none;
+}
+
+.hltv-input:focus {
+  border-color: var(--accent-link);
+}
+
+/* Custom sleek dark scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: #161a1f;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #3a4654;
+  border-radius: 2px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #4b8bc7;
+}
