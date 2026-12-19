@@ -321,6 +321,8 @@ export interface RoleRateDTO {
 }
 
 export interface MatchPowerPlayerDTO {
+  knifeKills?: number | null;
+  demo?: boolean;
   clutchWins?:number[];
   playerId: number;
   nickname: string;

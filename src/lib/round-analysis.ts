@@ -194,16 +194,17 @@ export function analyseRounds(map: CitoParsedMap, input: unknown): boolean {
           } else trades = false;
         }
         victims.set(killer, dead);
-        const w = String(e.weapon ?? "")
+        const weapon = e.weapon ?? obj(e.details).weapon;
+        const w = String(typeof weapon === 'string' ? weapon : obj(weapon).name ?? obj(weapon).id ?? '')
           .toLowerCase()
           .replace(/^weapon_/, "")
           .replace(/[^a-z0-9]/g, "");
-        if (!w) weapons = false;
+        if (!w || w === "unknown") weapons = false;
         if (w === "awp") stats.awpKills++;
         if (/^(mp9|mp7|mp5sd|mac10|p90|ump45|bizon|ppbizon)$/.test(w))
           stats.smgKills++;
         if (/^(nova|xm1014|mag7|sawedoff)$/.test(w)) stats.shotgunKills++;
-        if (/knife|bayonet/.test(w)) stats.knifeKills++;
+        if (/knife|bayonet|karambit|kukri|stiletto|butterfly|ursus|navaja|shadowdaggers|talon|falchion|bowie|gutknife|huntsman/.test(w)) stats.knifeKills++;
         if (/zeus|taser/.test(w)) stats.zeusKills++;
         if (/^(hegrenade|highexplosivegrenade)$/.test(w)) stats.grenadeKills++;
       }

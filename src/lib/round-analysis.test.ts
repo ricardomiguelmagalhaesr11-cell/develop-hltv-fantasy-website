@@ -20,7 +20,7 @@ for (const enemies of [1, 2, 3, 4, 5])
         actor: { playerId: `p${a}` },
         target: { playerId: `p${b}` },
         tick: events.length,
-        weapon: "AWP",
+        weapon: a===9?{name:"Karambit"}:"AWP",
         tradeKill: false,
         assister: null,
       });
@@ -46,5 +46,7 @@ for (const enemies of [1, 2, 3, 4, 5])
     assert.equal(x.duels?.wins[enemies - 1], 1);
     assert.equal(x.clutchesWon, 1);
     assert.equal(x.awpKills, enemies);
+    assert.equal(map.players[9].extra.knifeKills,4);
+    assert.equal(x.knifeKills,0);
     assert.equal(map.players[9].extra.clutchesWon, 0);
   });

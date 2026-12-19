@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  countKnives,
   buildBoosterRates,
   buildPowerPlayers,
   buildRoleRates,
@@ -256,7 +257,7 @@ test("Single map history uses known rounds and does not infer missing headshots"
   assert.equal(roles["Main AWP"].minor, 1);
   assert.equal(roles["HS Machine"].sample, 0);
   const rates = buildBoosterRates([entry]);
-  assert.equal(rates.CLUTCH.pct, 100);
+  assert.equal(rates.CLUTCH.pct, null);
   assert.equal(rates.CARRY.pct, 100);
   assert.equal(rates.FLASH.pct, 0);
   assert.equal(rates.AIM_BOT.pct, null);
@@ -278,4 +279,16 @@ test("Clutch booster requires a 1v2 or harder, not just a 1v1", () => {
   assert.equal(check([1, 0, 0, 0, 0]), 0);
   assert.equal(check([0, 1, 0, 0, 0]), 100);
   assert.equal(check([0, 0, 0, 1, 0]), 100);
+});
+
+test('Power View isolates the last five games and never assumes missing knife data is zero',()=>{
+  const player={playerId:1,nickname:'A',teamCode:'AAA',teamId:1};
+  const entries=Array.from({length:6},(_,i)=>({match:{...match,id:i},stat:stat(),maps:[map({kills:i===5?22:9,knifeKills:1})]}));
+  const [first,second]=buildPowerPlayers([player,{...player,playerId:2}],new Map([[1,entries]]));
+  assert.equal(first.boosterRates.CARRY.sample,5);
+  assert.equal(first.boosterRates.CARRY.pct,0);
+  assert.equal(first.knifeKills,5);
+  assert.equal(second.boosterRates.CARRY.pct,null);
+  assert.equal(second.knifeKills,null);
+  assert.equal(countKnives([{match,stat:stat(),maps:[map()]}]),null);
 });

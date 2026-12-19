@@ -55,7 +55,7 @@ export function buildBoosterRates(
     const rounds = match.roundsA + match.roundsB;
     switch (id) {
       case "CLUTCH":
-        return stat.clutches > 0;
+        return stat.clutches === 0 ? false : null;
       case "FLASH":
         return stat.flashAssists >= 4;
       case "CARRY":
@@ -111,7 +111,7 @@ export function buildBoosterRates(
         if (
           (booster.id === "MISTER_CONSISTENT" &&
             meta?.unavailable?.includes("kast")) ||
-          (booster.id === "AIM_BOT" && meta?.unavailable?.includes("headshots"))
+          (booster.id === "AIM_BOT" && (meta?.unavailable?.includes("headshots") || meta?.unavailable?.includes("aimBot")))
         )
           return null;
         const values = entry.maps.map((m) => {
@@ -123,7 +123,7 @@ export function buildBoosterRates(
           return known || hit ? hit : null;
         });
         if (values.includes(true)) return true;
-        if (booster.id === "CLUTCH" && entry.stat.clutches > 0) return true;
+
         return values.includes(null) ? null : false;
       })
       .filter((v) => v !== null);
@@ -269,9 +269,11 @@ export function buildPowerPlayers(
   historyByPlayer: ReadonlyMap<number, PlayerMatchHistory[]>,
 ): MatchPowerPlayerDTO[] {
   return identities.map((identity) => {
-    const history = historyByPlayer.get(identity.playerId) ?? [];
+    const history = (historyByPlayer.get(identity.playerId) ?? []).slice(0,5);
     return {
       ...identity,
+      demo: history.some(h=>h.stat.roleMetrics?.source==='demo'),
+      knifeKills: countKnives(history),
       clutchWins: history.some((h) => h.stat.roleMetrics?.duels)
         ? Array.from({ length: 5 }, (_, i) =>
             history.reduce(
@@ -308,6 +310,7 @@ export interface CitoParsedMapPlayer {
 }
 
 export interface CitoParsedMap {
+  sourceMapId?: string;
   mapNumber: number;
   mapName: string;
   roundsPlayed: number;
@@ -396,7 +399,7 @@ export function parseCitoMapsPayload(value: unknown): CitoParsedMap[] {
         extra,
         sourceId: text(stat?.playerId, 100) ?? undefined,
         sourceTeamId: text(stat?.teamId, 100) ?? undefined,
-        missing: ["firstKills", "rating", "kast", "headshots"].filter(
+        missing: ["firstKills", "rating", "adr", "kast", "headshots"].filter(
           (k) =>
             stat?.[k] == null &&
             !(k === "headshots" && stat?.headshotPercent != null),
@@ -419,7 +422,7 @@ export function parseCitoMapsPayload(value: unknown): CitoParsedMap[] {
     }
     if (players.length === 0) continue;
     seenMaps.add(mapNumber);
-    maps.push({ mapNumber, mapName, roundsPlayed, players });
+    maps.push({ sourceMapId:text(map?.id ?? map?.mapId,120)??undefined, mapNumber, mapName, roundsPlayed, players });
   }
   return maps.sort((a, b) => a.mapNumber - b.mapNumber);
 }
@@ -453,4 +456,17 @@ function normalizeKey(value: string): string {
     .replace(/\p{M}/gu, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "");
+}
+
+// Count only maps reporting a weapon breakdown. Unknown maps do not add zeros.
+export function countKnives(history: readonly PlayerMatchHistory[]) {
+  let total:number|null=null;
+  for(const {maps,stat} of history) {
+    for(const m of maps){
+      const value=stat.roleMetrics?.mapDetails?.[m.mapNumber]?.knifeKills;
+      if(value===undefined && !m.knifeKills) continue;
+      total=(total??0)+(value??m.knifeKills);
+    }
+  }
+  return total;
 }

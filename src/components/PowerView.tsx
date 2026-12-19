@@ -25,6 +25,7 @@ import {
 import type { PlayerDTO, UserDTO } from "@/lib/types";
 import { getPlayerPhoto, TEAM_LOGOS } from "@/lib/player-images";
 import {
+  countKnives,
   analysisRoles,
   buildRoleResults,
   buildRoleRates,
@@ -134,6 +135,7 @@ const combat: Metric[] = [
   { label: "Flash", value: sum("flashAssists") },
   { label: "Aberturas", value: sum("openingKills") },
   { label: "AWP", value: sum("awpKills") },
+  { label: "Faca", value: p=>countKnives(p.history), desc:"Eliminações à faca nos mapas com armas registadas" },
   { label: "Multi", value: sum("multiKills") },
   { label: "Clutches", value: sum("clutches") },
 ];
@@ -264,7 +266,7 @@ function History({ p }: { p: Player }) {
             </p>
             <strong>
               {m.mapName || "BO" + m.bestOf} · vs{" "}
-              {(a ? m.teamB : m.teamA)?.name} · {a ? m.scoreA : m.scoreB}–
+              {(a ? m.teamB : m.teamA)?.name ?? m.teamBLabel} · {a ? m.scoreA : m.scoreB}–
               {a ? m.scoreB : m.scoreA}
             </strong>
             <p>
@@ -274,8 +276,8 @@ function History({ p }: { p: Player }) {
               {Object.entries({
                 "K / D / A": `${s.kills} / ${s.deaths} / ${s.assists}`,
                 Rating: s.rating.toFixed(2),
-                ADR: s.adr.toFixed(1),
-                KAST: s.kast.toFixed(1) + "%",
+                ADR: s.roleMetrics?.unavailable?.includes("adr")?"—":s.adr.toFixed(1),
+                KAST: s.roleMetrics?.unavailable?.includes("kast")?"—":s.kast.toFixed(1) + "%",
                 AWP: s.roleMetrics?.unavailable?.includes("awpKills")
                   ? "—"
                   : s.awpKills,
@@ -291,7 +293,8 @@ function History({ p }: { p: Player }) {
                 Multikills: s.roleMetrics?.unavailable?.includes("multiKills")
                   ? "—"
                   : s.multiKills,
-                "Pontos base": s.baseFantasyPoints,
+                "Pontos base": m.id<0?"—":s.baseFantasyPoints,
+                Faca: countKnives([{match:m,stat:s,maps}])??"—",
                 Headshots: s.roleMetrics?.headshots ?? "—",
                 "Rating T / CT": `${s.roleMetrics?.tRating ?? "—"} / ${s.roleMetrics?.ctRating ?? "—"}`,
               }).map(([k, v]) => (
@@ -314,8 +317,8 @@ function History({ p }: { p: Player }) {
               <div key={map.id}>
                 <p>
                   {map.mapName} · {map.roundsPlayed} rondas · {map.kills}/
-                  {map.deaths}/{map.assists} K/D/A · {map.headshots} HS ·{" "}
-                  {map.kastRounds} rondas KAST
+                  {map.deaths}/{map.assists} K/D/A · {s.roleMetrics?.unavailable?.includes("headshots")?"—":map.headshots} HS ·{" "}
+                  {s.roleMetrics?.unavailable?.includes("kast")?"—":map.kastRounds} rondas KAST
                 </p>
                 {maps.length > 1 &&
                   s.roleMetrics?.mapDetails?.[map.mapNumber]?.duels && (
@@ -334,13 +337,13 @@ function History({ p }: { p: Player }) {
   );
 }
 function Rates({ p, roles }: { p: Player; roles: boolean }) {
-  const history = p.history.slice(0, 10);
+  const history = p.history.slice(0, 5);
   const rr = buildRoleRates(history),
     br = buildBoosterRates(history);
   return (
     <>
       <p>
-        Últimos {history.length} jogos com estatísticas (máx. 10).{" "}
+        Últimos {history.length} jogos com estatísticas (máx. 5).{" "}
         {roles
           ? "Sucesso = bónus maior ou menor."
           : "Ativação em pelo menos um mapa."}{" "}
@@ -368,7 +371,7 @@ function Rates({ p, roles }: { p: Player; roles: boolean }) {
                         : h.match.teamA;
                     return (
                       <p key={h.match.id}>
-                        vs {opp?.name} ·{" "}
+                        vs {opp?.name ?? h.match.teamBLabel} ·{" "}
                         {h.match.mapName || "BO" + h.match.bestOf} ·{" "}
                         {res
                           ? `${res.reason} · ${res.points} pts`
@@ -584,7 +587,7 @@ export function PowerView({
     () =>
       new Map(
         players.map((player) => {
-          const history = player.history.slice(0, 10);
+          const history = player.history.slice(0, 5);
           return [
             player.id,
             {
@@ -713,9 +716,8 @@ export function PowerView({
         </section>
         {info && (
           <aside>
-            Dados de referência, jogos de demonstração e importações
-            disponíveis. Não é um feed oficial da HLTV. A visão geral usa os
-            perfis. Combate soma os jogos terminados com estatísticas
+            Dados locais e <a className="underline" href="https://citoapi.com/cs2-dataset/">CS2 Dataset · Cito API</a> (amostra até 28/11/2026, <a className="underline" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>), filtrados por jogador e agregados por jogo. Não é um feed oficial da HLTV. A visão geral usa os
+            perfis. Combate agrega os últimos 5 jogos terminados com estatísticas
             individuais. Seleciona um jogador para veres o detalhe.
             {general.slice(0, -1).map((m) => (
               <p key={m.label}>
@@ -763,7 +765,7 @@ export function PowerView({
                 onClick={() => {
                   setTab(i);
                   choose(
-                    i === 4 ? "CLUTCH" : i === 3 ? "classicClutch" : "Main AWP",
+                    i === 4 ? "CARRY" : i === 3 ? "Stathunter" : "Main AWP",
                   );
                   setOrder(i === 1 ? 1 : i === 2 ? 4 : 0);
                   setDesc(true);
@@ -816,7 +818,7 @@ export function PowerView({
                   ? definition.description
                   : `+5: ${definition.majorRule} · +2: ${definition.minorRule}`}
                 <p>
-                  Simulação dos últimos 10 jogos. — indica ausência de amostra.{" "}
+                  Simulação dos últimos 5 jogos. — indica ausência de amostra.{" "}
                   {tab === 3 &&
                     (criterion === "classicClutch"
                       ? "Regra clássica: 0 pontos se falhar."

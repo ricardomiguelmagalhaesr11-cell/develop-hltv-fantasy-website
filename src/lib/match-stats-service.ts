@@ -1,5 +1,6 @@
+import {playerHistory} from "./player-history";
 import { analyseRounds, type Extra } from "./round-analysis";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { asc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import {
   matches,
@@ -10,13 +11,13 @@ import {
 } from "@/db/schema";
 import { recalculateStandingsAndScores } from "./tournament-service";
 import { ensureFantasyBoosterSchema } from "@/db/ensure-booster-schema";
-import { deriveMapPlacementFlags, parseMatchStart } from "./booster-triggers";
+import { deriveMapPlacementFlags } from "./booster-triggers";
 import {
   buildPowerPlayers,
   parseCitoMapsPayload,
   resolveCitoPlayer,
   type CitoParsedMap,
-  type PlayerMatchHistory,
+
   type PowerPlayerIdentity,
 } from "./match-stats";
 import type {
@@ -67,7 +68,7 @@ async function fetchCitoMaps(id: number, key: string) {
   await Promise.all(
     maps.map(async (map) => {
       const timeline = await cito(
-        `maps/cs2-match-${id}-map-${map.mapNumber}/rounds`,
+        `maps/${encodeURIComponent(map.sourceMapId || `cs2-match-${id}-map-${map.mapNumber}`)}/rounds`,
         key,
       );
       analyseRounds(map, timeline);
@@ -261,7 +262,7 @@ export async function syncFinished(ids: number[]) {
     if (
       meta?.source === "manual" ||
       meta?.source === "demo" ||
-      meta?.duels ||
+      (meta?.duels && Object.values(meta.mapDetails??{}).some(m=>m.knifeKills!==undefined)) ||
       (meta?.refreshed ?? 0) > Date.now() - 6 * 3600000 ||
       (attempts.get(id) ?? 0) > Date.now() - 900000
     )
@@ -317,7 +318,7 @@ export async function loadMatchStats(
     match.hltvMatchId !== null &&
     !statRows.some(
       (s) =>
-        s.roleMetrics?.duels ||
+        (s.roleMetrics?.duels && Object.values(s.roleMetrics.mapDetails??{}).some(m=>m.knifeKills!==undefined)) ||
         s.roleMetrics?.source === "demo" ||
         s.roleMetrics?.source === "manual" ||
         (s.roleMetrics?.refreshed ?? 0) > Date.now() - 6 * 3600000,
@@ -418,73 +419,7 @@ export async function loadMatchStats(
       teamId: player.teamId,
       teamCode: teamById.get(player.teamId)?.code ?? "TBD",
     }));
-  const historyByPlayer = new Map<number, PlayerMatchHistory[]>();
-
-  if (identities.length > 0) {
-    const playerIds = identities.map((identity) => identity.playerId);
-    const historyRows = await db
-      .select({ stat: matchPlayerStats, match: matches })
-      .from(matchPlayerStats)
-      .innerJoin(matches, eq(matchPlayerStats.matchId, matches.id))
-      .where(
-        and(
-          eq(matches.tournamentId, match.tournamentId),
-          eq(matches.status, "finished"),
-          inArray(matchPlayerStats.playerId, playerIds),
-        ),
-      )
-      .orderBy(desc(matches.id));
-    const historyMatchIds = [
-      ...new Set(historyRows.map((row) => row.match.id)),
-    ];
-    const historyMapRows =
-      historyMatchIds.length > 0
-        ? await db
-            .select()
-            .from(matchMapPlayerStats)
-            .where(
-              and(
-                inArray(matchMapPlayerStats.matchId, historyMatchIds),
-                inArray(matchMapPlayerStats.playerId, playerIds),
-              ),
-            )
-        : [];
-    const historyMapsByPlayerMatch = new Map<string, MatchMapStatLineDTO[]>();
-    for (const mapRow of historyMapRows) {
-      const key = `${mapRow.matchId}:${mapRow.playerId}`;
-      const list = historyMapsByPlayerMatch.get(key) ?? [];
-      list.push(toMap(mapRow));
-      historyMapsByPlayerMatch.set(key, list);
-    }
-    for (const row of historyRows) {
-      const list = historyByPlayer.get(row.stat.playerId) ?? [];
-      list.push({
-        match: { ...row.match, teamA: null, teamB: null },
-        stat: toStat(row.stat),
-        maps:
-          historyMapsByPlayerMatch.get(
-            `${row.match.id}:${row.stat.playerId}`,
-          ) ?? [],
-      });
-      historyByPlayer.set(row.stat.playerId, list);
-    }
-    for (const [playerId, list] of historyByPlayer) {
-      historyByPlayer.set(
-        playerId,
-        [...list]
-          .sort((a, b) => {
-            const timeA = parseMatchStart(a.match.scheduledAt);
-            const timeB = parseMatchStart(b.match.scheduledAt);
-            return (
-              (Number.isFinite(timeB) ? timeB : 0) -
-                (Number.isFinite(timeA) ? timeA : 0) || b.match.id - a.match.id
-            );
-          })
-          .slice(0, 10),
-      );
-    }
-  }
-
+  const historyByPlayer = await playerHistory(identities);
   return {
     matchId: match.id,
     source,

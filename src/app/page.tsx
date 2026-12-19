@@ -1,8 +1,6 @@
 import {after} from "next/server";
 import {syncFinished} from "@/lib/match-stats-service";
-import { inArray } from "drizzle-orm";
-import { db } from "@/db";
-import { matchMapPlayerStats, matchPlayerStats } from "@/db/schema";
+import { playerHistory } from "@/lib/player-history";
 import { getFullTournamentPayload } from "@/lib/tournament-service";
 import { getCurrentUser } from "@/lib/auth";
 import { PowerView } from "@/components/PowerView";
@@ -27,41 +25,10 @@ export default async function Home(props: {
         b.id - a.id,
     );
   if(process.env.CITO_API_KEY) after(async()=>{await syncFinished(games.filter(g=>g.hltvMatchId).map(g=>g.id))});
-  const ids = games.map((m) => m.id);
-  const [stats, maps] = ids.length
-    ? await Promise.all([
-        db
-          .select()
-          .from(matchPlayerStats)
-          .where(inArray(matchPlayerStats.matchId, ids)),
-        db
-          .select()
-          .from(matchMapPlayerStats)
-          .where(inArray(matchMapPlayerStats.matchId, ids))
-          .orderBy(matchMapPlayerStats.mapNumber),
-      ])
-    : [[], []];
-  const players = data.players
-    .filter((p) => !p.isTba)
-    .map((player) => {
-      const identity = { nickname: player.nickname, teamCode: player.teamCode };
-      const history = games.flatMap((match) => {
-        const row = stats.find(
-          (s) => s.matchId === match.id && s.playerId === player.id,
-        );
-        if (!row) return [];
-        return [
-          {
-            match,
-            stat: { ...row, ...identity },
-            maps: maps
-              .filter((m) => m.matchId === match.id && m.playerId === player.id)
-              .map((m) => ({ ...m, ...identity })),
-          },
-        ];
-      });
-      return { ...player, history };
-    });
+  const pool = data.players.filter(p=>!p.isTba);
+  const history = await playerHistory(pool.map(p=>({...p,playerId:p.id})));
+  const gamesById = new Map(games.map(g=>[g.id,g]));
+  const players = pool.map(player=>({...player,history:(history.get(player.id)??[]).map(h=>({...h,match:gamesById.get(h.match.id)??h.match}))}));
   return (
     <PowerView
       players={players}

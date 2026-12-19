@@ -26,7 +26,7 @@ import {
   getFlag,
   suggestDefaultRole,
   usesLegacyFantasyRoles,
-  type FantasyRoleDef,
+
 } from "@/lib/constants";
 import type {
   BoosterAssignmentDTO,
@@ -43,7 +43,7 @@ import { AssignmentPlayerPanel, BoosterPicker, PlayerAssignmentDialog } from "./
 import { FantasyMarket } from "./FantasyMarket";
 import { PlayerPortrait } from "./PlayerPortrait";
 import { TeamCrest } from "./TeamCrest";
-import { useMatchStats, type MatchStatsEntry } from "./useMatchStats";
+import { RosterPower } from "./RosterPower";
 
 export interface DraftSlot {
   playerId: number;
@@ -75,6 +75,8 @@ interface DraftBuilderProps {
 }
 
 interface RolePickerProps {
+  roster:PlayerDTO[];
+  onPlayer:(id:number)=>void;
   player: PlayerDTO;
   assignedRole: string;
   occupiedRoles: ReadonlyMap<string, string>;
@@ -87,82 +89,7 @@ interface RolePickerProps {
   onNext?: () => void;
 }
 
-function RolePowerView({
-  role,
-  entry,
-  loading,
-  playerId,
-}: {
-  role: FantasyRoleDef | undefined;
-  entry: MatchStatsEntry | undefined;
-  loading: boolean;
-  playerId: number;
-}) {
-  const stats = entry && !("error" in entry) ? entry : null;
-  const rows = role && stats
-    ? stats.power.map((player) => ({ ...player, rate: player.roleRates[role.id] }))
-    : [];
-  const ranked = rows
-    .filter((row) => row.rate && row.rate.sample > 0)
-    .sort((a, b) =>
-      (b.rate.successPct ?? -1) - (a.rate.successPct ?? -1) ||
-      b.rate.sample - a.rate.sample ||
-      a.nickname.localeCompare(b.nickname)
-    );
-  const selected = rows.find((row) => row.playerId === playerId);
-  const sample = ranked.reduce((max, row) => Math.max(max, row.rate.sample), 0);
-
-  return (
-    <section aria-label="Power view da role" className="mt-4 rounded-md border border-[#405667] bg-[#1c2f3d] p-3 text-left">
-      <div className="flex items-center justify-between gap-2">
-        <h4 className="text-xs font-extrabold uppercase tracking-wide text-white">Power view</h4>
-        {sample > 0 && <span className="text-[10px] text-[#8ba1b1]">últimos {sample} jogos</span>}
-      </div>
-      {!role ? (
-        <p className="mt-2 text-xs text-[#a6b9c7]">Seleciona uma role para veres o desempenho.</p>
-      ) : loading ? (
-        <p className="mt-2 text-xs text-[#a6b9c7]">A carregar estatísticas...</p>
-      ) : !entry || "error" in entry ? (
-        <p className="mt-2 text-xs text-[#a6b9c7]">Não foi possível carregar as estatísticas.</p>
-      ) : ranked.length === 0 ? (
-        <p className="mt-2 text-xs text-[#a6b9c7]">Sem métricas Cito suficientes para avaliar esta role.</p>
-      ) : (
-        <>
-          {selected?.rate && selected.rate.sample > 0 && (
-            <p className="mt-2 rounded bg-[#263b4a] px-2 py-1.5 text-[11px] text-[#d7e4ec]">
-              <strong className="text-white">{selected.nickname}:</strong>{" "}
-              <span className="font-extrabold text-[#a6e6b9]">{selected.rate.successPct}% de sucesso</span>{" "}
-              (+5×{selected.rate.major}, +2×{selected.rate.minor}, −2×{selected.rate.penalty})
-            </p>
-          )}
-          <ol className="mt-2 space-y-1">
-            {ranked.map((row, index) => (
-              <li
-                key={row.playerId}
-                className={`grid grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-2 rounded px-1.5 py-1 ${
-                  row.playerId === playerId ? "bg-[#29485d] ring-1 ring-[#78c7f4]" : ""
-                }`}
-              >
-                <span className="text-right text-[10px] tabular-nums text-[#8ba1b1]">{index + 1}</span>
-                <span className="min-w-0 truncate text-[11px] font-bold text-white">
-                  {row.nickname} <span className="text-[9px] font-normal text-[#8ba1b1]">{row.teamCode}</span>
-                </span>
-                <span className="text-[11px] font-extrabold tabular-nums text-[#a6e6b9]">
-                  {row.rate.successPct}%
-                </span>
-              </li>
-            ))}
-          </ol>
-          <p className="mt-2 text-[10px] text-[#8ba1b1]">
-            Percentagem de jogos em que a role deu pontos (+5 ou +2), nos últimos 10 jogos com box score Cito.
-          </p>
-        </>
-      )}
-    </section>
-  );
-}
-
-function RolePicker({ player, assignedRole, occupiedRoles, locked, legacyScoring, matches, onAssign, onClose, onPrevious, onNext }: RolePickerProps) {
+function RolePicker({ roster,onPlayer,player, assignedRole, occupiedRoles, locked, legacyScoring, matches, onAssign, onClose, onPrevious, onNext }: RolePickerProps) {
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [detailed, setDetailed] = useState(false);
   const role = getFantasyRole(previewId ?? assignedRole);
@@ -170,14 +97,6 @@ function RolePicker({ player, assignedRole, occupiedRoles, locked, legacyScoring
   const occupiedBy = role && occupiedRoles.get(role.id);
   const alreadyAssigned = role?.id === assignedRole;
   const canAssign = role && !alreadyAssigned && (!occupiedBy || current);
-  const playerMatches = matches
-    .filter((match) => match.teamAId === player.teamId || match.teamBId === player.teamId)
-    .sort((a, b) => parseMatchStart(a.scheduledAt) - parseMatchStart(b.scheduledAt) || a.id - b.id);
-  const statsMatch = [...playerMatches].reverse().find((match) => match.status === "finished")
-    ?? playerMatches.find((match) => match.status === "scheduled")
-    ?? playerMatches.at(-1);
-  const { entry: statsEntry, loading: statsLoading } = useMatchStats(statsMatch?.id);
-
   return (
     <PlayerAssignmentDialog
       title={locked ? "Consultar roles" : "Atribuir role"}
@@ -222,6 +141,7 @@ function RolePicker({ player, assignedRole, occupiedRoles, locked, legacyScoring
         <p className="text-xs text-[#a6b9c7]">Cada role só pode ser usada uma vez na equipa.{!locked && " Guarda a equipa depois de atribuir as roles."}</p>
       </section>
       <section aria-label="Critérios da role" className="mx-4 mb-4 flex flex-col justify-center rounded-lg border border-[#405667] bg-[#293c4b] p-4 text-center sm:mx-5 lg:mx-0 lg:my-5">
+        <AssignmentPlayerPanel player={player} onPrevious={onPrevious} onNext={onNext} />
         {role ? (
           <>
             <div className="mx-auto"><RoleGlyph roleId={role.hltvId} size="lg" /></div>
@@ -231,7 +151,7 @@ function RolePicker({ player, assignedRole, occupiedRoles, locked, legacyScoring
               <div className="grid grid-cols-[3.5rem_1fr] gap-2 py-2"><dt className="font-extrabold text-[#add9f4]">+{ROLE_POINTS.minor} pts</dt><dd>{role.minorRule}</dd></div>
               <div className="grid grid-cols-[3.5rem_1fr] gap-2 py-2"><dt className="font-extrabold text-[#f1abab]">{ROLE_POINTS.penalty} pts</dt><dd>Não cumpre nenhum dos critérios.</dd></div>
             </dl>
-            <RolePowerView role={role} entry={statsEntry} loading={statsLoading} playerId={player.id} />
+
             {occupiedBy && <p className="mt-2 text-xs text-[#e2c78c]">Role atribuída a {occupiedBy}.</p>}
           </>
         ) : <p className="py-8 text-sm text-[#c2d2dd]">Seleciona um ícone para ver os critérios da role.</p>}
@@ -244,7 +164,7 @@ function RolePicker({ player, assignedRole, occupiedRoles, locked, legacyScoring
           </button>
         )}
       </section>
-      <AssignmentPlayerPanel player={player} onPrevious={onPrevious} onNext={onNext} />
+      <RosterPower kind="role" roster={roster} active={player.id} criterion={role?.id} onPlayer={onPlayer}/>
     </PlayerAssignmentDialog>
   );
 }
@@ -482,7 +402,7 @@ export function DraftBuilder({
 
       {rolePlayer && roleSlot && (
         <RolePicker
-          key={`role-${rolePlayer.id}`}
+          roster={lineupPlayerIds.map(id=>playerById.get(id)!)} onPlayer={setRolePlayerId}
           player={rolePlayer}
           assignedRole={roleSlot.assignedRole}
           occupiedRoles={new Map(slots.filter((slot) => slot.playerId !== rolePlayer.id).map((slot) => [slot.assignedRole, playerById.get(slot.playerId)?.nickname ?? "Outro jogador"]))}
@@ -497,7 +417,7 @@ export function DraftBuilder({
       )}
       {boosterPlayer && (
         <BoosterPicker
-          key={boosterPlayer.id}
+          roster={lineupPlayerIds.map(id=>playerById.get(id)!)} onPlayer={setBoosterPlayerId}
           player={boosterPlayer}
           matches={matches}
           playerIsSaved={savedPlayerIds.includes(boosterPlayer.id)}
