@@ -56,14 +56,15 @@ export function useSession(initialUser?: UserDTO | null) {
     const ok = params.get("auth");
     if (err) {
       const messages: Record<string, string> = {
-        twitch_not_configured: "O login com a Twitch ainda não está configurado neste servidor. Usa email/password ou pede ao organizador para definir TWITCH_CLIENT_ID e TWITCH_CLIENT_SECRET.",
+        twitch_not_configured: "O login com a Twitch ainda não está disponível. Entra com o teu email e palavra-passe.",
         twitch_state: "A sessão de login da Twitch expirou. Tenta novamente.",
         twitch_token: "Não foi possível confirmar a tua conta Twitch. Tenta novamente.",
         twitch_profile: "Não foi possível ler o teu perfil Twitch.",
         twitch_callback: "Ocorreu um erro no login com a Twitch.",
+        twitch_email_conflict: "O email da tua conta Twitch já está associado a uma conta. Entra com o teu email e palavra-passe.",
         access_denied: "O login com a Twitch foi cancelado.",
       };
-      setAuthError(messages[err] ?? "Não foi possível iniciar sessão com a Twitch.");
+      setAuthError(Object.hasOwn(messages, err) ? messages[err] : "Não foi possível iniciar sessão com a Twitch.");
       setAuthMode("login");
       setAuthOpen(true);
       window.history.replaceState({}, "", window.location.pathname);

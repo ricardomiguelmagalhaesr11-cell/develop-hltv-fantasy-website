@@ -2,8 +2,16 @@ import { NextResponse } from "next/server";
 import { and, eq, or } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { matches, matchPlayerStats, players, teams } from "@/db/schema";
+import {
+  matches,
+  matchMapPlayerStats,
+  matchPlayerStats,
+  players,
+  teams,
+} from "@/db/schema";
+import { ensureFantasyBoosterSchema } from "@/db/ensure-booster-schema";
 import { requireAdmin } from "@/lib/auth";
+import { deriveMapPlacementFlags } from "@/lib/booster-triggers";
 import {
   getMainTournament,
   recalculateStandingsAndScores,
@@ -23,22 +31,69 @@ const importMatchSchema = z.object({
   scoreA: z.number().int().min(0).max(60),
   scoreB: z.number().int().min(0).max(60),
   status: z.enum(["scheduled", "live", "finished"]).default("finished"),
-  players: z.array(
-    z.object({
-      nickname: z.string().min(1),
-      kills: z.number().int().min(0),
-      deaths: z.number().int().min(0),
-      assists: z.number().int().min(0).default(0),
-      flashAssists: z.number().int().min(0).default(0),
-      adr: z.number().min(0).default(70),
-      kast: z.number().min(0).max(100).default(70),
-      rating: z.number().min(0).max(3.5),
-      openingKills: z.number().int().min(0).default(0),
-      awpKills: z.number().int().min(0).default(0),
-      clutches: z.number().int().min(0).default(0),
-      multiKills: z.number().int().min(0).default(0),
-    })
-  ),
+  players: z
+    .array(
+      z.object({
+        nickname: z.string().min(1),
+        kills: z.number().int().min(0),
+        deaths: z.number().int().min(0),
+        assists: z.number().int().min(0).default(0),
+        flashAssists: z.number().int().min(0).default(0),
+        adr: z.number().min(0).default(70),
+        kast: z.number().min(0).max(100).default(70),
+        rating: z.number().min(0).max(3.5),
+        openingKills: z.number().int().min(0).default(0),
+        awpKills: z.number().int().min(0).default(0),
+        clutches: z.number().int().min(0).default(0),
+        multiKills: z.number().int().min(0).default(0),
+        roleMetrics: z.object({
+          roundsPlayed: z.number().int().min(1).max(889).optional(),
+          supportRounds: z.number().int().min(0).max(889).optional(),
+          headshots: z.number().int().min(0).optional(),
+          smgKills: z.number().int().min(0).optional(),
+          shotgunKills: z.number().int().min(0).optional(),
+          tRating: z.number().min(0).max(3.5).optional(),
+          ctRating: z.number().min(0).max(3.5).optional(),
+        }).optional(),
+      })
+    )
+    .default([]),
+  maps: z
+    .array(
+      z.object({
+        mapNumber: z.number().int().min(1).max(7),
+        mapName: z.string().trim().min(1).max(48),
+        roundsPlayed: z.number().int().min(1).max(127),
+        players: z
+          .array(
+            z.object({
+              nickname: z.string().min(1),
+              kills: z.number().int().min(0).default(0),
+              deaths: z.number().int().min(0).default(0),
+              assists: z.number().int().min(0).default(0),
+              flashAssists: z.number().int().min(0).default(0),
+              damageAssists: z.number().int().min(0).optional(),
+              headshots: z.number().int().min(0).default(0),
+              kastRounds: z.number().int().min(0).default(0),
+              clutchesWon: z.number().int().min(0).default(0),
+              tradeKills: z.number().int().min(0).default(0),
+              tradedDeaths: z.number().int().min(0).default(0),
+              savedLostRounds: z.number().int().min(0).default(0),
+              knifeKills: z.number().int().min(0).default(0),
+              zeusKills: z.number().int().min(0).default(0),
+              shotgunKills: z.number().int().min(0).default(0),
+              smgKills: z.number().int().min(0).default(0),
+              grenadeKills: z.number().int().min(0).default(0),
+              quadRounds: z.number().int().min(0).default(0),
+              bestPistolRound: z.boolean().default(false),
+            })
+          )
+          .min(1)
+          .max(10),
+      })
+    )
+    .max(7)
+    .optional(),
 });
 
 const importRatingsSchema = z.object({
@@ -58,6 +113,7 @@ export async function GET() {
     await requireAdmin();
     return NextResponse.json({
       integrations: {
+        citoConfigured: Boolean(process.env.CITO_API_KEY?.trim()),
         pandascoreConfigured: Boolean(process.env.PANDASCORE_API_KEY),
         gridConfigured: Boolean(process.env.GRID_API_KEY),
         hltvOfficialApi: false,
@@ -236,7 +292,74 @@ export async function POST(req: Request) {
         awpKills: ps.awpKills,
         clutches: ps.clutches,
         multiKills: ps.multiKills,
+        roleMetrics: ps.roleMetrics,
       });
+    }
+
+    const mapValues: Array<typeof matchMapPlayerStats.$inferInsert> = [];
+    if (data.maps !== undefined) {
+      const seenMapNumbers = new Set<number>();
+      const seenMapPlayers = new Set<string>();
+      for (const map of data.maps) {
+        if (seenMapNumbers.has(map.mapNumber)) {
+          return NextResponse.json(
+            { error: `Mapa duplicado: ${map.mapNumber}.` },
+            { status: 400 }
+          );
+        }
+        seenMapNumbers.add(map.mapNumber);
+        const resolvedPlayers = [];
+        for (const ps of map.players) {
+          const player = byLower.get(ps.nickname.toLowerCase());
+          if (!player) {
+            return NextResponse.json(
+              { error: `Jogador desconhecido nos mapas: ${ps.nickname}` },
+              { status: 400 }
+            );
+          }
+          const key = `${map.mapNumber}:${player.id}`;
+          if (seenMapPlayers.has(key)) {
+            return NextResponse.json(
+              { error: `Jogador repetido no mapa ${map.mapNumber}: ${ps.nickname}` },
+              { status: 400 }
+            );
+          }
+          seenMapPlayers.add(key);
+          resolvedPlayers.push({
+            playerId: player.id,
+            teamId: player.teamId,
+            kills: ps.kills,
+            deaths: ps.deaths,
+            assists: ps.assists,
+            flashAssists: ps.flashAssists,
+            damageAssists:
+              ps.damageAssists ?? Math.max(0, ps.assists - ps.flashAssists),
+            headshots: ps.headshots,
+            kastRounds: ps.kastRounds,
+            clutchesWon: ps.clutchesWon,
+            tradeKills: ps.tradeKills,
+            tradedDeaths: ps.tradedDeaths,
+            savedLostRounds: ps.savedLostRounds,
+            knifeKills: ps.knifeKills,
+            zeusKills: ps.zeusKills,
+            shotgunKills: ps.shotgunKills,
+            smgKills: ps.smgKills,
+            grenadeKills: ps.grenadeKills,
+            quadRounds: ps.quadRounds,
+            bestPistolRound: ps.bestPistolRound,
+          });
+        }
+        const flaggedPlayers = deriveMapPlacementFlags(resolvedPlayers);
+        for (const row of flaggedPlayers) {
+          mapValues.push({
+            matchId: match.id,
+            mapNumber: map.mapNumber,
+            mapName: map.mapName,
+            roundsPlayed: map.roundsPlayed,
+            ...row,
+          });
+        }
+      }
     }
 
     const winnerTeamId =
@@ -261,6 +384,7 @@ export async function POST(req: Request) {
       })
       .where(eq(matches.id, match.id));
 
+    await ensureFantasyBoosterSchema();
     if (statValues.length > 0) {
       await db
         .delete(matchPlayerStats)
@@ -268,13 +392,23 @@ export async function POST(req: Request) {
       await db.insert(matchPlayerStats).values(statValues);
     }
 
+    if (data.maps !== undefined) {
+      await db
+        .delete(matchMapPlayerStats)
+        .where(eq(matchMapPlayerStats.matchId, match.id));
+      if (mapValues.length > 0) {
+        await db.insert(matchMapPlayerStats).values(mapValues);
+      }
+    }
+
     await recalculateStandingsAndScores(tournament.id);
 
     return NextResponse.json({
       ok: true,
       importedPlayers: statValues.length,
+      importedMaps: data.maps?.length ?? 0,
       missing,
-      message: `Jogo #${match.id} importado (${statValues.length} jogadores) e pontos recalculados!`,
+      message: `Jogo #${match.id} importado (${statValues.length} jogadores, ${data.maps?.length ?? 0} mapas) e pontos recalculados!`,
     });
   } catch (err) {
     if (err instanceof Error && err.message === "UNAUTHORIZED") {

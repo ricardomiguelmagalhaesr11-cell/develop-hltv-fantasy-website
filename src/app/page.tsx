@@ -1,14 +1,16 @@
 import React from "react";
 import { EventHubClient } from "@/components/EventHubClient";
 import { getCurrentUser } from "@/lib/auth";
+import { MAIN_TOURNAMENT_HLTV_ID } from "@/lib/constants";
 import { getFullTournamentPayload } from "@/lib/tournament-service";
 
 export const dynamic = "force-dynamic";
 
-export default async function HomePage() {
-  const [payload, user] = await Promise.all([
+export default async function HomePage({ searchParams }: { searchParams: Promise<{ tab?: string | string[] }> }) {
+  const [payload, user, query] = await Promise.all([
     getFullTournamentPayload(),
     getCurrentUser(),
+    searchParams,
   ]);
 
   if (!payload) {
@@ -30,6 +32,7 @@ export default async function HomePage() {
     <EventHubClient
       initialData={JSON.parse(JSON.stringify(payload))}
       initialUser={user}
+      initialTab={query.tab === "transmissao" && payload.tournament.hltvId === MAIN_TOURNAMENT_HLTV_ID ? "broadcast" : undefined}
     />
   );
 }

@@ -84,7 +84,7 @@ export function FantasyMarket({
         <div className="flex flex-wrap gap-2">
           <div className="relative min-w-[180px] flex-[2]">
             <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8195a5]" />
-            <input aria-label="Pesquisar jogador ou equipa" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Pesquisar jogador ou equipa..." className="hltv-input h-10 w-full border-[#40515e] bg-[#17212b] pl-9 pr-8 text-[12px]" />
+            <input aria-label="Pesquisar jogador ou equipa" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Pesquisar jogador ou equipa..." className="hltv-input h-10 w-full border-[#40515e] bg-[#17212b] pl-9! pr-8! text-[12px]" />
             {search && <button type="button" aria-label="Limpar pesquisa" onClick={() => setSearch("")} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#93a5b2] hover:text-white"><X className="h-4 w-4" /></button>}
           </div>
           <div className="relative min-w-[140px] flex-1">
@@ -111,7 +111,7 @@ export function FantasyMarket({
           </div>
         </div>
         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#95a6b2]">
-          <span>{resultCount} {resultCount === 1 ? "jogador" : "jogadores"} em {groups.length} {groups.length === 1 ? "equipa" : "equipas"} <span className="text-[#8fa6b5] sm:hidden">· desliza os cartões →</span></span>
+          <span>{resultCount} {resultCount === 1 ? "jogador" : "jogadores"} em {groups.length} {groups.length === 1 ? "equipa" : "equipas"} <span className="text-[#8fa6b5]">· clica no jogador para adicionar ou remover</span></span>
           <label className="flex cursor-pointer items-center gap-1.5 font-semibold text-[#b4c3cd]"><input type="checkbox" checked={affordable} onChange={(e) => setAffordable(e.target.checked)} className="accent-[#5bbce7]" /> Apenas dentro do budget</label>
         </div>
       </div>
@@ -146,17 +146,35 @@ export function FantasyMarket({
                 const tier = getPlayerTier(player.price);
                 const tm = TIER_META[tier];
                 return (
-                  <article key={player.id} className={`min-w-0 overflow-hidden rounded border transition-colors ${selected ? "border-[#70c89b] bg-[#213a37]" : `${tm.ring} ${tm.glow} bg-[#263441] hover:brightness-110`}`}>
-                    <button type="button" onClick={() => onInspectPlayer(player)} aria-label={`Ver perfil de ${player.nickname}`} className="group relative block h-[150px] w-full overflow-hidden bg-gradient-to-b from-[#344b5a] via-[#2a3d4a] to-[#202f3b] text-left">
+                  <article key={player.id} className={`relative min-w-0 overflow-hidden rounded border transition-colors ${selected ? "border-[#70c89b] bg-[#213a37]" : `${tm.ring} ${tm.glow} bg-[#263441] hover:brightness-110`}`}>
+                    <div className="relative">
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => onSelectPlayer(player)}
+                      title={selected ? `Remover ${player.nickname} da equipa` : reason}
+                      aria-label={selected ? `Remover ${player.nickname} da equipa` : `Adicionar ${player.nickname} à equipa`}
+                      className={`group relative block h-[150px] w-full overflow-hidden bg-gradient-to-b from-[#344b5a] via-[#2a3d4a] to-[#202f3b] text-left transition-opacity ${disabled ? "cursor-not-allowed opacity-75" : "cursor-pointer"}`}
+                    >
                       <span className="absolute left-2 top-2 z-10 rounded bg-[#14212c]/75 px-1.5 py-0.5 text-[10px] font-bold text-[#d8e4eb]">{getFlag(player.country)} {player.primaryRole}</span>
                       <span className={`absolute right-2 top-2 z-10 rounded border px-1.5 py-0.5 text-[8px] font-extrabold tracking-wider ${tm.badge}`}>{tm.short}</span>
                       <TeamCrest code={team.code} primaryColor={team.primaryColor} size="xl" className="absolute bottom-3 right-2 opacity-[0.08]" />
                       <PlayerPortrait player={player} fit="cover" className="absolute inset-x-0 bottom-0 h-full w-full transition-transform duration-300 group-hover:scale-105" />
-                      {!getPlayerPhoto(player) && <span className="absolute bottom-2 left-2 text-[9px] font-semibold text-[#a3b3be]">Foto indisponível</span>}
+                      {!getPlayerPhoto(player) && <span className="absolute bottom-2 left-9 text-[9px] font-semibold text-[#a3b3be]">Foto indisponível</span>}
                       {selected && <span className="absolute bottom-2 right-2 flex h-6 w-6 items-center justify-center rounded-full bg-[#55bd83] text-[#10241b]"><Check className="h-4 w-4" strokeWidth={3} /></span>}
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => onInspectPlayer(player)}
+                      aria-label={`Ver perfil de ${player.nickname}`}
+                      title="Ver perfil"
+                      className="absolute bottom-2 left-2 z-10 flex h-6 w-6 items-center justify-center rounded-full border border-[#567080] bg-[#14212c]/85 text-[#b9d0dd] transition-colors hover:border-[#7fc7ef] hover:text-white"
+                    >
+                      <Info className="h-3.5 w-3.5" />
+                    </button>
+                    </div>
                     <div className="border-t border-[#445560] px-2.5 pb-2.5 pt-2">
-                      <button type="button" onClick={() => onInspectPlayer(player)} className="block max-w-full truncate text-left text-[13px] font-extrabold text-white hover:text-[#8cd1ff]">{player.nickname}</button>
+                      <button type="button" disabled={disabled} onClick={() => onSelectPlayer(player)} title={selected ? `Remover ${player.nickname} da equipa` : reason} className="block max-w-full truncate text-left text-[13px] font-extrabold text-white hover:text-[#8cd1ff] disabled:cursor-not-allowed">{player.nickname}</button>
                       <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-[#9badb9]"><span className="truncate">{player.primaryRole}</span><span className="shrink-0 tabular-nums">RTG {formatRating(player.rating)}</span></div>
                       <div className="mt-2.5 flex items-end justify-between gap-1 border-t border-[#40515c] pt-2"><div><span className="block text-[9px] font-bold uppercase tracking-wider text-[#9aaeb9]">Preço</span><span className={`block tabular-nums text-[15px] font-extrabold leading-5 ${tm.text}`}>{formatPrice(player.price)}</span></div><span className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${tier === 'gold' ? 'bg-[#6b5212]/40 text-[#f0d77a]' : tier === 'silver' ? 'bg-[#60717f]/35 text-[#d7e1e8]' : 'bg-[#6a4a35]/35 text-[#e3b38f]'}`}>{tm.label}</span></div>
                       <button type="button" disabled={disabled} title={selected ? `Remover ${player.nickname} da equipa` : reason} aria-label={selected ? `Remover ${player.nickname}` : `Adicionar ${player.nickname}`} onClick={() => onSelectPlayer(player)} className={`mt-2 flex h-8 w-full items-center justify-center gap-1 rounded border text-[11px] font-extrabold transition-colors ${selected ? "border-[#58ab80] bg-[#315e4d] text-[#c2f3d5] hover:border-[#d77676] hover:bg-[#613c3f] hover:text-white" : disabled ? "cursor-not-allowed border-[#3a4a55] bg-[#27343e] text-[#788c99]" : "border-[#347bac] bg-[#2f79ad] text-white hover:bg-[#3996ce]"}`}>
@@ -171,8 +189,8 @@ export function FantasyMarket({
         ))}
         {groups.length === 0 && <div className="rounded border border-dashed border-[#405260] bg-[#202a35] px-6 py-12 text-center"><Search className="mx-auto mb-3 h-6 w-6 text-[#71899a]" /><p className="font-bold text-white">Nenhum jogador encontrado</p><p className="mt-1 text-xs text-[#9badb9]">Tenta outro nome ou altera os filtros.</p><button type="button" onClick={() => { setSearch(""); setTeamFilter("all"); setRoleFilter("all"); setAffordable(false); }} className="mt-3 text-xs font-bold text-[#78c6fa] hover:underline">Limpar filtros</button></div>}
       </div>
-      <div className="flex flex-col gap-1 border-t border-[#34414e] pt-3 text-[10px] leading-relaxed text-[#8296a3] sm:flex-row sm:justify-between">
-        <p>Preços e estatísticas de demonstração; não são valores oficiais nem dados em direto da HLTV.</p>
+      <div className="flex flex-col gap-1 border-t border-[#34414e] pt-3 text-xs leading-relaxed text-[#8fa1ae] sm:flex-row sm:justify-between">
+        <p>Preços definidos para o evento; estatísticas e classificações atualizadas pela organização.</p>
         <p>Fotos de referência: <a href="https://csdailygame.com/" target="_blank" rel="noreferrer" className="text-[#8cbddd] hover:underline">CS Daily Game</a>. Algumas fotografias podem mostrar equipamentos anteriores.</p>
       </div>
       <span className="sr-only">Orçamento inicial: {formatPrice(budgetCap)}</span>

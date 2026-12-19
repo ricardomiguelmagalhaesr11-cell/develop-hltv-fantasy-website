@@ -5,112 +5,195 @@ export interface FantasyRoleDef {
   majorRule: string;
   minorRule: string;
   bestFor: string;
+  hltvId: number;
 }
 
-export const FANTASY_ROLES: FantasyRoleDef[] = [
-  {
-    id: "Main AWP",
-    label: "Main AWP",
-    short: "AWP",
-    majorRule: "+5 pts se ≥ 8 AWP kills",
-    minorRule: "+2 pts se ≥ 4 AWP kills",
-    bestFor: "AWPer",
-  },
-  {
-    id: "Entry Fragger",
-    label: "Entry Fragger",
-    short: "ENT",
-    majorRule: "+5 pts se ≥ 4 opening kills",
-    minorRule: "+2 pts se ≥ 2 opening kills",
-    bestFor: "Entry",
-  },
-  {
-    id: "Fragger",
-    label: "Stattrak / Fragger",
-    short: "FRG",
-    majorRule: "+5 pts se ADR ≥ 90 ou ≥ 5 multi-kills",
-    minorRule: "+2 pts se ADR ≥ 78",
-    bestFor: "Rifler",
-  },
-  {
-    id: "Support",
-    label: "Support",
-    short: "SUP",
-    majorRule: "+5 pts se ≥ 6 assists ou ≥ 3 flash assists",
-    minorRule: "+2 pts se KAST ≥ 75%",
-    bestFor: "Support",
-  },
-  {
-    id: "Clutch",
-    label: "Clutch Minister",
-    short: "CLT",
-    majorRule: "+5 pts se ≥ 1 clutch ganho",
-    minorRule: "+2 pts se ≤ 14 deaths e Rating ≥ 1.05",
-    bestFor: "Lurker",
-  },
-  {
-    id: "IGL",
-    label: "IGL / Leader",
-    short: "IGL",
-    majorRule: "+5 pts se vitória e Rating ≥ 0.95",
-    minorRule: "+2 pts se ≥ 5 assists",
-    bestFor: "IGL",
-  },
-  {
-    id: "Lurker",
-    label: "Lurker",
-    short: "LRK",
-    majorRule: "+5 pts se KAST ≥ 78% e ≤ 1 opening kill",
-    minorRule: "+2 pts se Rating ≥ 1.10",
-    bestFor: "Lurker",
-  },
-  {
-    id: "Defender",
-    label: "Site Anchor",
-    short: "ANC",
-    majorRule: "+5 pts se ≥ 18 kills e ≤ 13 deaths",
-    minorRule: "+2 pts se K/D ≥ +3",
-    bestFor: "Support",
-  },
-];
+export const ROLE_POINTS = { major: 5, minor: 2, penalty: -2 } as const;
+
+const HLTV_ROLE_DEFINITIONS = [
+  [0, "Main AWP", "AWP", "AWPer", "> 0,35 kills com AWP/ronda", "≥ 0,20 kills com AWP/ronda"],
+  [1, "Support", "SUP", "Support", "> 25% de rondas com assistência, sobrevivência ou trade sofrido", "≥ 17% de rondas com assistência, sobrevivência ou trade sofrido"],
+  [2, "Attacker", "ATK", "Rifler", "Rating T > 1,30", "Rating T ≥ 0,90"],
+  [5, "Leader", "LDR", "IGL", "Vence sem perder mapas (Bo3/Bo5) ou no tempo regulamentar (Bo1)", "Vence com mapas perdidos (Bo3/Bo5) ou no prolongamento (Bo1)"],
+  [6, "Stathunter", "STH", "Rifler", "Rating > 1,30", "Rating ≥ 1,00"],
+  [7, "Entry Fragger", "ENT", "Entry", "> 0,15 primeiras kills/ronda", "≥ 0,08 primeiras kills/ronda"],
+  [8, "Camper", "CMP", "Lurker", "< 0,55 mortes/ronda", "≤ 0,65 mortes/ronda"],
+  [9, "Defender", "DEF", "Support", "Rating CT > 1,35", "Rating CT ≥ 1,00"],
+  [10, "HS Machine", "HS", "Rifler", "> 60% de headshots", "≥ 50% de headshots"],
+  [11, "Noob", "NB", "", "Rating < 0,85", "Rating ≤ 1,12"],
+  [12, "Multi Fragger", "MF", "Rifler", "> 20% de rondas com mais de uma kill", "≥ 14% de rondas com mais de uma kill"],
+  [13, "Eco Friendly", "ECO", "Rifler", "> 0,07 kills com SMG ou shotgun/ronda", "≥ 0,02 kills com SMG ou shotgun/ronda"],
+] as const;
+
+export const FANTASY_ROLES: FantasyRoleDef[] = HLTV_ROLE_DEFINITIONS.map(
+  ([hltvId, id, short, bestFor, majorRule, minorRule]) => ({
+    hltvId, id, label: id, short, bestFor, majorRule, minorRule,
+  })
+);
+
+export function usesLegacyFantasyRoles(eventHltvId: number): boolean {
+  return eventHltvId === 9481;
+}
+
+export function getFantasyRole(roleId: string): FantasyRoleDef | undefined {
+  return FANTASY_ROLES.find((role) => role.id === roleId);
+}
+
+export const BOOSTER_POINTS = 5;
 
 export interface BoosterDef {
   id: string;
+  hltvId: number;
   label: string;
   description: string;
   badgeColor: string;
+  points: number;
 }
 
 export const FANTASY_BOOSTERS: BoosterDef[] = [
   {
-    id: "DOUBLE_RATING",
-    label: "2× Rating",
-    description: "Duplica os pontos de Rating 2.1 no primeiro jogo do jogador (+50% extra).",
+    id: "BEST_PISTOL_ROUND",
+    hltvId: 2,
+    label: "Best pistol round",
+    description: "É o melhor numa pistol round (round 1 ou 13) por kills, depois assists e depois menos deaths.",
     badgeColor: "#e5a93c",
+    points: BOOSTER_POINTS,
   },
   {
-    id: "INSURANCE",
-    label: "Seguro 0 Pts",
-    description: "Se o jogador terminar negativo num jogo, fica protegido a 0 pts.",
-    badgeColor: "#4b8bc7",
+    id: "BOTTOM_OF_SCOREBOARD",
+    hltvId: 3,
+    label: "Bottom of scoreboard",
+    description: "Termina no fundo do scoreboard do mapa por kills, depois assists e depois deaths.",
+    badgeColor: "#7d8b96",
+    points: BOOSTER_POINTS,
   },
   {
-    id: "PISTOL_KING",
-    label: "Vitória +5",
-    description: "Concede +5 pts extra sempre que a equipa do jogador vencer um jogo.",
-    badgeColor: "#4caf50",
-  },
-  {
-    id: "UNDERDOG",
-    label: "Underdog +6",
-    description: "Concede +6 pts se a equipa vencer um adversário com melhor ranking HLTV.",
+    id: "CLUTCH",
+    hltvId: 5,
+    label: "Clutch",
+    description: "Ganha um clutch 1v2, 1v3, 1v4 ou 1v5 num mapa.",
     badgeColor: "#9c6ade",
+    points: BOOSTER_POINTS,
   },
   {
-    id: "KAST_WALL",
-    label: "Muralha KAST",
-    description: "Concede +4 pts sempre que o jogador terminar com KAST ≥ 76%.",
+    id: "TOP_OF_SCOREBOARD",
+    hltvId: 8,
+    label: "Top of scoreboard",
+    description: "Termina no topo do scoreboard do mapa por kills, depois assists e depois deaths.",
+    badgeColor: "#4caf50",
+    points: BOOSTER_POINTS,
+  },
+  {
+    id: "AVENGER",
+    hltvId: 9,
+    label: "Avenger",
+    description: "Faz 4 ou mais trade kills num mapa.",
+    badgeColor: "#d9534f",
+    points: BOOSTER_POINTS,
+  },
+  {
+    id: "BAIT",
+    hltvId: 13,
+    label: "Bait",
+    description: "É trocado 4 ou mais vezes num mapa.",
+    badgeColor: "#c98552",
+    points: BOOSTER_POINTS,
+  },
+  {
+    id: "RAMBO",
+    hltvId: 16,
+    label: "Rambo",
+    description: "Faz uma kill com faca, Zeus ou shotgun num mapa.",
+    badgeColor: "#e07b39",
+    points: BOOSTER_POINTS,
+  },
+  {
+    id: "FLASH",
+    hltvId: 18,
+    label: "Flash",
+    description: "Faz 4 ou mais flash assists num mapa.",
+    badgeColor: "#f0c94a",
+    points: BOOSTER_POINTS,
+  },
+  {
+    id: "MISTER_CONSISTENT",
+    hltvId: 19,
+    label: "Mister/Miss consistent",
+    description: "Termina com KAST de 85% ou mais num mapa.",
     badgeColor: "#38b2ac",
+    points: BOOSTER_POINTS,
+  },
+  {
+    id: "KOBE",
+    hltvId: 20,
+    label: "Kobe",
+    description: "Faz 1 ou mais kills com granada num mapa.",
+    badgeColor: "#f18a84",
+    points: BOOSTER_POINTS,
+  },
+  {
+    id: "SAVER",
+    hltvId: 21,
+    label: "Saver",
+    description: "Sobrevive em 3 ou mais rounds perdidos num mapa.",
+    badgeColor: "#4b8bc7",
+    points: BOOSTER_POINTS,
+  },
+  {
+    id: "ASSIST",
+    hltvId: 22,
+    label: "Assist",
+    description: "Faz 4 ou mais damage assists num mapa.",
+    badgeColor: "#5ba8d6",
+    points: BOOSTER_POINTS,
+  },
+  {
+    id: "AIM_BOT",
+    hltvId: 23,
+    label: "Aim bot",
+    description: "Tem a maior percentagem de headshots num mapa.",
+    badgeColor: "#ef6f6c",
+    points: BOOSTER_POINTS,
+  },
+  {
+    id: "QUAD",
+    hltvId: 26,
+    label: "Quad",
+    description: "Faz uma quad kill (4 ou mais kills numa round) num mapa.",
+    badgeColor: "#d98b3f",
+    points: BOOSTER_POINTS,
+  },
+  {
+    id: "CARRY",
+    hltvId: 27,
+    label: "Carry",
+    description: "Faz 20 ou mais kills num mapa.",
+    badgeColor: "#58a6dd",
+    points: BOOSTER_POINTS,
+  },
+  {
+    id: "CANNON_FODDER",
+    hltvId: 28,
+    label: "Cannon fodder",
+    description: "Sobrevive a 5 rounds ou menos num mapa.",
+    badgeColor: "#b07a57",
+    points: BOOSTER_POINTS,
+  },
+  {
+    id: "FARMER",
+    hltvId: 29,
+    label: "Farmer",
+    description: "Faz 3 ou mais kills com SMG num mapa.",
+    badgeColor: "#7fb069",
+    points: BOOSTER_POINTS,
+  },
+  {
+    id: "HELLCASE",
+    hltvId: 33,
+    label: "Hellcase",
+    description: "Ganha 5 pontos fáceis com o booster Hellcase.",
+    badgeColor: "#a45ee5",
+    points: BOOSTER_POINTS,
   },
 ];
 
@@ -186,9 +269,7 @@ export function suggestDefaultRole(primaryRole: string, taken: Set<string>): str
   const match = FANTASY_ROLES.find(
     (r) => r.bestFor.toLowerCase() === primaryRole.toLowerCase() && !taken.has(r.id)
   );
-  if (match) return match.id;
-  const fallback = FANTASY_ROLES.find((r) => !taken.has(r.id));
-  return fallback?.id ?? "Fragger";
+  return match?.id ?? FANTASY_ROLES.find((r) => !taken.has(r.id))?.id ?? FANTASY_ROLES[0].id;
 }
 
 export type PlayerTier = "gold" | "silver" | "bronze";

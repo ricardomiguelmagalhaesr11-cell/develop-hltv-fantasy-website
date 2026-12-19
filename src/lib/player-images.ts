@@ -52,6 +52,7 @@ const PORTRAITS: Record<string, string> = {
   "SF:savage": "savage",
   "SF:miwo": "miwo",
   "SF:7kick": "7kick",
+  "SF:zune": "zune",
 };
 
 export interface PortraitIdentity {
@@ -76,4 +77,8 @@ export const TEAM_LOGOS: Record<string, string> = {
   ZTX: "zotix",
   SF: "semperfi",
   BIGA: "bigacademy",
+  FAM: "famalicao",
+  ABT: "abt",
+  RVX: "revenix",
+  NXT: "next",
 };

@@ -3,9 +3,9 @@
 import React, { useEffect, useState } from "react";
 import { Crown, X, Zap } from "lucide-react";
 import {
-  FANTASY_BOOSTERS,
   formatPrice,
   formatRating,
+  getFantasyRole,
   getFlag,
   getPointsClass,
   getRatingClass,
@@ -39,9 +39,6 @@ export function RosterInspectModal({
   }, [rosterId]);
 
   if (!rosterId) return null;
-
-  const boosterLabel = (id: string | null) =>
-    FANTASY_BOOSTERS.find((b) => b.id === id)?.label ?? id;
 
   return (
     <div
@@ -102,17 +99,9 @@ export function RosterInspectModal({
             </div>
 
             <div className="divide-y divide-[#161a1f]">
-              {roster.slots.map((slot) => {
-                const boosters: string[] = [];
-                if (roster.boosterOnePlayerId === slot.playerId && roster.boosterOne) {
-                  boosters.push(boosterLabel(roster.boosterOne) ?? "");
-                }
-                if (roster.boosterTwoPlayerId === slot.playerId && roster.boosterTwo) {
-                  boosters.push(boosterLabel(roster.boosterTwo) ?? "");
-                }
-                return (
-                  <div key={slot.playerId} className="bg-[#242e38] p-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+              {roster.slots.map((slot) => (
+                <div key={slot.playerId} className="bg-[#242e38] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5">
                         <TeamCrest
                           code={slot.teamCode}
@@ -133,19 +122,11 @@ export function RosterInspectModal({
                                 <Crown className="h-3 w-3" /> CAP +25%
                               </span>
                             )}
-                            {boosters.map((b) => (
-                              <span
-                                key={b}
-                                className="inline-flex items-center gap-0.5 rounded-[2px] bg-[#4b8bc7]/20 px-1.5 py-0.5 text-[10px] font-bold text-[#4b8bc7]"
-                              >
-                                <Zap className="h-2.5 w-2.5" /> {b}
-                              </span>
-                            ))}
                           </div>
                           <div className="text-[11px] text-[#929a9e]">
                             Role atribuída:{" "}
                             <span className="font-semibold text-[#d5d9dc]">
-                              {slot.assignedRole}
+                              {getFantasyRole(slot.assignedRole)?.label ?? "Role anterior"}
                             </span>{" "}
                             · Custo:{" "}
                             <span className="tabular-nums">
@@ -197,12 +178,27 @@ export function RosterInspectModal({
                                 Base {log.basePts >= 0 ? "+" : ""}
                                 {log.basePts}
                               </span>
-                              <span className="text-[#4b8bc7]">
-                                Role +{log.rolePts}
+                              <span title={log.roleReason} className={log.rolePts < 0 ? "text-[#f18a84]" : "text-[#4b8bc7]"}>
+                                Role {log.rolePts >= 0 ? "+" : ""}{log.rolePts}
                               </span>
-                              {log.boosterPts > 0 && (
-                                <span className="text-[#e5a93c]">
-                                  Boost +{log.boosterPts}
+                              {log.boosterLabel && (
+                                <span
+                                  title={
+                                    log.boosterTriggerMaps.length > 0
+                                      ? `Trigger em ${log.boosterTriggerMaps.join(", ")}`
+                                      : undefined
+                                  }
+                                  className={
+                                    log.boosterTriggered
+                                      ? "inline-flex items-center gap-0.5 text-[#e5a93c]"
+                                      : "inline-flex items-center gap-0.5 text-[#929a9e]"
+                                  }
+                                >
+                                  <Zap className="h-3 w-3" />
+                                  {log.boosterLabel}{" "}
+                                  {log.boosterTriggered
+                                    ? `+${log.boosterPts}`
+                                    : "(falhou)"}
                                 </span>
                               )}
                               {log.captainBonus > 0 && (
@@ -223,9 +219,8 @@ export function RosterInspectModal({
                         ))}
                       </div>
                     )}
-                  </div>
-                );
-              })}
+                </div>
+              ))}
             </div>
           </div>
         )}

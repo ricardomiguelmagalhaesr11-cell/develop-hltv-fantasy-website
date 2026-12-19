@@ -10,6 +10,7 @@ import {
   uniqueIndex,
   index,
 } from "drizzle-orm/pg-core";
+import type { FantasyRoleMetrics } from "../lib/scoring";
 
 export interface PricingConfig {
   wRating: number;
@@ -220,10 +221,58 @@ export const matchPlayerStats = pgTable(
     awpKills: integer("awp_kills").notNull().default(0),
     clutches: integer("clutches").notNull().default(0),
     multiKills: integer("multi_kills").notNull().default(0),
+    roleMetrics: jsonb("role_metrics").$type<FantasyRoleMetrics>(),
     baseFantasyPoints: integer("base_fantasy_points").notNull().default(0),
   },
   (table) => [
     uniqueIndex("match_player_unique_idx").on(table.matchId, table.playerId),
+  ]
+);
+
+export const matchMapPlayerStats = pgTable(
+  "match_map_player_stats",
+  {
+    id: serial("id").primaryKey(),
+    matchId: integer("match_id")
+      .notNull()
+      .references(() => matches.id, { onDelete: "cascade" }),
+    mapNumber: integer("map_number").notNull(),
+    mapName: text("map_name").notNull(),
+    playerId: integer("player_id")
+      .notNull()
+      .references(() => players.id, { onDelete: "cascade" }),
+    teamId: integer("team_id")
+      .notNull()
+      .references(() => teams.id, { onDelete: "cascade" }),
+    roundsPlayed: integer("rounds_played").notNull().default(0),
+    kills: integer("kills").notNull().default(0),
+    deaths: integer("deaths").notNull().default(0),
+    assists: integer("assists").notNull().default(0),
+    flashAssists: integer("flash_assists").notNull().default(0),
+    damageAssists: integer("damage_assists").notNull().default(0),
+    headshots: integer("headshots").notNull().default(0),
+    kastRounds: integer("kast_rounds").notNull().default(0),
+    clutchesWon: integer("clutches_won").notNull().default(0),
+    tradeKills: integer("trade_kills").notNull().default(0),
+    tradedDeaths: integer("traded_deaths").notNull().default(0),
+    savedLostRounds: integer("saved_lost_rounds").notNull().default(0),
+    knifeKills: integer("knife_kills").notNull().default(0),
+    zeusKills: integer("zeus_kills").notNull().default(0),
+    shotgunKills: integer("shotgun_kills").notNull().default(0),
+    smgKills: integer("smg_kills").notNull().default(0),
+    grenadeKills: integer("grenade_kills").notNull().default(0),
+    quadRounds: integer("quad_rounds").notNull().default(0),
+    bestPistolRound: boolean("best_pistol_round").notNull().default(false),
+    topOfScoreboard: boolean("top_of_scoreboard").notNull().default(false),
+    bottomOfScoreboard: boolean("bottom_of_scoreboard").notNull().default(false),
+    aimBot: boolean("aim_bot").notNull().default(false),
+  },
+  (table) => [
+    uniqueIndex("match_map_player_unique_idx").on(
+      table.matchId,
+      table.mapNumber,
+      table.playerId
+    ),
   ]
 );
 
@@ -282,6 +331,34 @@ export const fantasyRosterPlayers = pgTable(
   },
   (table) => [
     uniqueIndex("roster_player_unique_idx").on(table.rosterId, table.playerId),
+  ]
+);
+
+export const fantasyBoosterAssignments = pgTable(
+  "fantasy_booster_assignments",
+  {
+    id: serial("id").primaryKey(),
+    rosterId: integer("roster_id")
+      .notNull()
+      .references(() => fantasyRosters.id, { onDelete: "cascade" }),
+    boosterId: text("booster_id").notNull(),
+    playerId: integer("player_id")
+      .notNull()
+      .references(() => players.id, { onDelete: "cascade" }),
+    matchId: integer("match_id")
+      .notNull()
+      .references(() => matches.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("booster_roster_booster_idx").on(table.rosterId, table.boosterId),
+    uniqueIndex("booster_roster_player_match_idx").on(
+      table.rosterId,
+      table.playerId,
+      table.matchId
+    ),
+    index("booster_assignment_roster_idx").on(table.rosterId),
   ]
 );
 

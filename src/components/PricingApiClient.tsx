@@ -111,7 +111,10 @@ export function PricingApiClient({
       onOpenAuth={session.openAuth}
       onCloseAuth={session.closeAuth}
       onAuthSuccess={session.handleAuthSuccess}
-      onLogout={session.logout}
+      onLogout={async () => {
+        await session.logout();
+        window.location.reload();
+      }}
       toast={session.toast}
       onDismissToast={session.dismissToast}
     >

@@ -138,6 +138,7 @@ export function AdminClient({
   const [jsonInput, setJsonInput] = useState(SAMPLE_MATCH_JSON);
   const [importing, setImporting] = useState(false);
   const [integrations, setIntegrations] = useState<{
+    citoConfigured: boolean;
     pandascoreConfigured: boolean;
     gridConfigured: boolean;
     hltvOfficialApi: boolean;
@@ -428,12 +429,8 @@ export function AdminClient({
           <h2 className="text-base font-extrabold text-white">
             Acesso Restrito a Administradores
           </h2>
-          <p className="mt-1 text-xs text-[#929a9e]">
-            Inicia sessão com a conta de organizador para registar resultados de jogos, importar estatísticas no formato JSON desta aplicação, trancar o draft e editar jogadores.
-          </p>
-          <p className="mt-3 rounded-[2px] border border-[#3a4654] bg-[#202933] px-3 py-2 text-xs text-[#d5d9dc]">
-            Demo Admin: <strong className="text-[#e5a93c]">admin@romanimperium.pt</strong> /{" "}
-            <strong className="text-white">admin123</strong>
+          <p className="mt-1 text-sm text-[#b5c1ca]">
+            Inicia sessão com uma conta de organizador para registar resultados de jogos, atualizar estatísticas, trancar o draft e editar jogadores.
           </p>
           <button
             type="button"
@@ -964,11 +961,11 @@ export function AdminClient({
                     note: "Não existe API pública de Fantasy; usa o modelo JSON deste painel.",
                   },
                   {
-                    name: "PandaScore CS2 API",
-                    ok: Boolean(integrations?.pandascoreConfigured),
-                    note: integrations?.pandascoreConfigured
-                      ? "Chave presente; integração direta ainda não implementada"
-                      : "Integração direta ainda não implementada",
+                    name: "Cito API — Roman Imperium",
+                    ok: Boolean(integrations?.citoConfigured),
+                    note: integrations?.citoConfigured
+                      ? "Chave configurada. O calendário consulta automaticamente os eventos e jogos em direto."
+                      : "Configura CITO_API_KEY apenas no servidor para ativar o calendário automático.",
                   },
                   {
                     name: "Importação JSON manual",
@@ -1046,9 +1043,9 @@ export function AdminClient({
                         Estado do Mercado / Draft
                       </div>
                       <div className="text-[11px] text-[#929a9e]">
-                        {data.tournament.draftLocked
-                          ? "Trancado — jogadores não podem editar equipas."
-                          : "Aberto — jogadores podem criar e alterar lineups."}
+                        {data.draftClosed
+                          ? "Fechado — não é possível criar nem alterar equipas."
+                          : "Aberto — é possível criar e alterar equipas até ao início."}
                       </div>
                     </div>
                     <button
@@ -1066,7 +1063,7 @@ export function AdminClient({
                     >
                       {data.tournament.draftLocked ? (
                         <>
-                          <Unlock className="h-3.5 w-3.5" /> Abrir Draft
+                          <Unlock className="h-3.5 w-3.5" /> Retirar bloqueio manual
                         </>
                       ) : (
                         <>

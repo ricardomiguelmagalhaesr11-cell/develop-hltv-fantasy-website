@@ -7,6 +7,7 @@ import {
   calculateTournamentPrices,
   getPricingDiagnostics,
 } from "@/lib/pricing";
+import { requireAdmin } from "@/lib/auth";
 import { getMainTournament } from "@/lib/tournament-service";
 
 const configSchema = z.object({
@@ -24,6 +25,7 @@ const configSchema = z.object({
 
 export async function POST(req: Request) {
   try {
+    await requireAdmin();
     const tournament = await getMainTournament();
     if (!tournament) {
       return NextResponse.json({ error: "Torneio não encontrado." }, { status: 404 });
@@ -74,6 +76,12 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ results, diagnostics });
   } catch (err) {
+    if (err instanceof Error && err.message === "UNAUTHORIZED") {
+      return NextResponse.json({ error: "Autenticação necessária." }, { status: 401 });
+    }
+    if (err instanceof Error && err.message === "FORBIDDEN") {
+      return NextResponse.json({ error: "Acesso restrito a administradores." }, { status: 403 });
+    }
     console.error("POST /api/pricing/simulate error:", err);
     return NextResponse.json({ error: "Erro ao simular preços." }, { status: 500 });
   }

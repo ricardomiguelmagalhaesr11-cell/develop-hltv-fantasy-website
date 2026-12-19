@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { matches, matchPlayerStats, players } from "@/db/schema";
+import { ensureFantasyBoosterSchema } from "@/db/ensure-booster-schema";
 import { requireAdmin } from "@/lib/auth";
 import { generateRealisticMatchStats } from "@/lib/scoring";
 import { recalculateStandingsAndScores } from "@/lib/tournament-service";
@@ -144,6 +145,7 @@ export async function PUT(
       .where(eq(matches.id, matchId));
 
     if (statsToInsert && statsToInsert.length > 0) {
+      await ensureFantasyBoosterSchema();
       await db
         .delete(matchPlayerStats)
         .where(eq(matchPlayerStats.matchId, matchId));

@@ -1,7 +1,9 @@
 import "dotenv/config";
+import { randomBytes } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { eq } from "drizzle-orm";
 import { db, pool } from "./index";
+import { ensureFantasyBoosterSchema } from "./ensure-booster-schema";
 import {
   DEFAULT_PRICING_CONFIG,
   fantasyRosterPlayers,
@@ -315,6 +317,11 @@ async function seed() {
     return;
   }
 
+  const adminPassword = process.env.SEED_ADMIN_PASSWORD;
+  if (!adminPassword || adminPassword.length < 16 || Buffer.byteLength(adminPassword) > 72) {
+    throw new Error("SEED_ADMIN_PASSWORD must be at least 16 characters and at most 72 bytes.");
+  }
+
   // 1. Tournament
   const [tournament] = await db
     .insert(tournaments)
@@ -534,6 +541,7 @@ async function seed() {
     { nick: "Boye", team: "AST", k: 8, d: 16, a: 4, fa: 1, adr: 52.4, kast: 59.1, r: 0.69, ok: 1, awp: 0, cl: 0, mk: 1 },
   ];
 
+  await ensureFantasyBoosterSchema();
   await db.insert(matchPlayerStats).values([
     ...m1Stats.map((s) => ({
       matchId: m1.id,
@@ -570,8 +578,8 @@ async function seed() {
   ]);
 
   // 6. Users (Admin + Demo User + 10 Community Managers)
-  const adminHash = await bcrypt.hash("admin123", 10);
-  const demoHash = await bcrypt.hash("demo123", 10);
+  const adminHash = await bcrypt.hash(adminPassword, 10);
+  const demoHash = await bcrypt.hash(randomBytes(32).toString("hex"), 10);
 
   const userSeeds = [
     { username: "ImperiumAdmin", email: "admin@romanimperium.pt", hash: adminHash, role: "admin", country: "PT" },
@@ -817,13 +825,6 @@ async function seed() {
     const totalSpent = picks.reduce((a, b) => a + b.price, 0);
     const capId =
       picks.find((p) => p.nick === rs.captain)?.id ?? picks[0].id;
-    const b1PlayerId = rs.b1
-      ? picks.find((p) => p.nick === rs.b1![1])?.id ?? null
-      : null;
-    const b2PlayerId = rs.b2
-      ? picks.find((p) => p.nick === rs.b2![1])?.id ?? null
-      : null;
-
     const [roster] = await db
       .insert(fantasyRosters)
       .values({
@@ -832,10 +833,6 @@ async function seed() {
         name: rs.name,
         totalSpent,
         captainPlayerId: capId,
-        boosterOne: b1PlayerId ? rs.b1![0] : null,
-        boosterOnePlayerId: b1PlayerId,
-        boosterTwo: b2PlayerId ? rs.b2![0] : null,
-        boosterTwoPlayerId: b2PlayerId,
         isComplete: picks.length === 5,
       })
       .returning();
@@ -882,7 +879,7 @@ async function seed() {
       tournamentId: tournament.id,
       name: "SAW Esports Arena VIP",
       description: "Liga privada para quem está a acompanhar a LAN em Vila Nova de Gaia.",
-      inviteCode: "GAIA-LAN",
+      inviteCode: `GAIA-${randomBytes(6).toString("hex").toUpperCase()}`,
       isPublic: false,
       ownerId: uid("ImperiumAdmin"),
     })

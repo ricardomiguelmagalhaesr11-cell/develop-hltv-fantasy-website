@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
+  ArrowUpRight,
   BookOpen,
   Calendar,
   ChevronDown,
@@ -11,6 +12,8 @@ import {
   Info,
   Lock,
   MapPin,
+  Play,
+  Radio,
   SlidersHorizontal,
   Trophy,
   Unlock,
@@ -20,15 +23,20 @@ import {
 import {
   FANTASY_BOOSTERS,
   FANTASY_ROLES,
+  MAIN_TOURNAMENT_HLTV_ID,
   PRIZE_DISTRIBUTION,
+  ROLE_POINTS,
   formatPrice,
   formatPriceShort,
   formatRating,
   getFlag,
   getPointsClass,
   getRatingClass,
+  suggestDefaultRole,
+  usesLegacyFantasyRoles,
 } from "@/lib/constants";
 import type {
+  BoosterAssignmentInput,
   MatchDTO,
   PlayerDTO,
   TeamDTO,
@@ -46,7 +54,86 @@ import { RosterInspectModal } from "./RosterInspectModal";
 import { TeamCrest } from "./TeamCrest";
 import { useSession } from "./useSession";
 
-type HubTab = "overview" | "my-team" | "players" | "leaderboard" | "rules";
+type HubTab = "overview" | "my-team" | "players" | "leaderboard" | "broadcast" | "rules";
+
+const ROMAN_TWITCH_CHANNEL = "roman";
+const ROMAN_TWITCH_URL = `https://www.twitch.tv/${ROMAN_TWITCH_CHANNEL}`;
+const ROMAN_EVENT_LINKS = [
+  { label: "Site oficial", detail: "Informações e calendário", href: "https://romanimperiumcup.com/" },
+  { label: "X", detail: "@rmnimperiumcup", href: "https://x.com/rmnimperiumcup" },
+  { label: "Discord", detail: "Comunidade do torneio", href: "https://discord.gg/XVPb2ntEKb" },
+  { label: "Flickr", detail: "Fotos das edições", href: "https://www.flickr.com/photos/romanimperiumcup/" },
+] as const;
+
+function RomanBroadcast() {
+  const [playerSrc, setPlayerSrc] = useState<string | null>(null);
+
+  function openPlayer() {
+    const url = new URL("https://player.twitch.tv/");
+    url.search = new URLSearchParams({
+      channel: ROMAN_TWITCH_CHANNEL,
+      parent: window.location.hostname,
+      autoplay: "false",
+    }).toString();
+    setPlayerSrc(url.href);
+  }
+
+  return (
+    <section aria-label="Transmissão e redes oficiais" className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_18rem]">
+      <div className="hltv-box min-w-0 overflow-hidden">
+        <div className="hltv-box-header flex items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2"><Radio aria-hidden="true" className="h-4 w-4 text-[#c2a1fa]" /> Transmissão oficial</h2>
+          <span className="text-xs normal-case text-[#c2a1fa]">Twitch · roman</span>
+        </div>
+        <div className="@container bg-[#161f28]">
+          <div className="hidden @min-[400px]:block">
+            {playerSrc ? (
+              <iframe
+                src={playerSrc}
+                title="Transmissão oficial da Roman Imperium Cup na Twitch"
+                referrerPolicy="strict-origin-when-cross-origin"
+                allowFullScreen
+                className="block aspect-video min-h-[300px] w-full border-0 bg-black"
+              />
+            ) : (
+              <div className="flex aspect-video min-h-[300px] flex-col items-center justify-center gap-3 bg-linear-to-br from-[#29364f] to-[#16212b] p-5 text-center">
+                <Radio aria-hidden="true" className="h-8 w-8 text-[#c2a1fa]" />
+                <p className="font-bold text-white">Vê os jogos no canal do Roman</p>
+                <button type="button" onClick={openPlayer} className="hltv-btn-primary inline-flex items-center gap-2 px-4 py-2">
+                  <Play aria-hidden="true" className="h-4 w-4" /> Ver aqui
+                </button>
+                <p className="text-xs text-[#b4c4d0]">Ao clicar, carregas o leitor da Twitch.</p>
+              </div>
+            )}
+          </div>
+          <p className="p-4 text-sm text-[#b4c4d0] @min-[400px]:hidden">Abre o canal na Twitch para veres a transmissão neste ecrã.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-t border-[#161a1f] p-3">
+          <a href={ROMAN_TWITCH_URL} target="_blank" rel="noreferrer" className="hltv-btn-secondary inline-flex items-center gap-2 px-3 py-1.5">
+            Abrir na Twitch <ArrowUpRight aria-hidden="true" className="h-4 w-4" />
+          </a>
+          {playerSrc && <button type="button" onClick={() => setPlayerSrc(null)} className="hltv-btn-secondary px-3 py-1.5">Fechar leitor</button>}
+        </div>
+      </div>
+      <aside className="hltv-box self-start overflow-hidden" aria-labelledby="event-official-links">
+        <h2 id="event-official-links" className="hltv-box-header">Redes oficiais</h2>
+        <ul className="divide-y divide-[#161a1f]">
+          {ROMAN_EVENT_LINKS.map(({ label, detail, href }) => (
+            <li key={href}>
+              <a href={href} target="_blank" rel="noreferrer" className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm hover:bg-[#384554]">
+                <span>
+                  <strong className="block text-white">{label}</strong>
+                  <span className="text-xs text-[#b4c4d0]">{detail}</span>
+                </span>
+                <ArrowUpRight aria-hidden="true" className="h-4 w-4 shrink-0 text-[#8bbde2]" />
+              </a>
+            </li>
+          ))}
+        </ul>
+      </aside>
+    </section>
+  );
+}
 
 interface EventHubClientProps {
   initialData: TournamentPayloadDTO;
@@ -63,15 +150,30 @@ export function EventHubClient({
   const [data, setData] = useState<TournamentPayloadDTO>(initialData);
   const [tab, setTab] = useState<HubTab>(initialTab);
   const [showLineups, setShowLineups] = useState(true);
+  const [reachedDraftCutoff, setReachedDraftCutoff] = useState(false);
+  const draftLocked = data.draftClosed || reachedDraftCutoff;
+
+  useEffect(() => {
+    const cutoff = data.draftClosesAt;
+    if (data.draftClosed || cutoff === null) return;
+
+    let timer: number;
+    function checkCutoff(deadline: number) {
+      const remaining = deadline - Date.now();
+      timer = window.setTimeout(() => {
+        if (Date.now() >= deadline) setReachedDraftCutoff(true);
+        else checkCutoff(deadline);
+      }, Math.min(86_400_000, Math.max(0, remaining)));
+    }
+    checkCutoff(cutoff);
+    return () => window.clearTimeout(timer);
+  }, [data.draftClosed, data.draftClosesAt]);
 
   // Draft state
   const [rosterName, setRosterName] = useState("Minha Legião RIC X");
   const [slots, setSlots] = useState<DraftSlot[]>([]);
   const [captainPlayerId, setCaptainPlayerId] = useState<number | null>(null);
-  const [boosterOne, setBoosterOne] = useState("");
-  const [boosterOnePlayerId, setBoosterOnePlayerId] = useState<number | null>(null);
-  const [boosterTwo, setBoosterTwo] = useState("");
-  const [boosterTwoPlayerId, setBoosterTwoPlayerId] = useState<number | null>(null);
+  const [savingBoosters, setSavingBoosters] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Modals
@@ -90,10 +192,6 @@ export function EventHubClient({
         }))
       );
       setCaptainPlayerId(session.roster.captainPlayerId);
-      setBoosterOne(session.roster.boosterOne ?? "");
-      setBoosterOnePlayerId(session.roster.boosterOnePlayerId);
-      setBoosterTwo(session.roster.boosterTwo ?? "");
-      setBoosterTwoPlayerId(session.roster.boosterTwoPlayerId);
     } else if (session.user) {
       setRosterName(`${session.user.username} Five`);
     }
@@ -121,14 +219,11 @@ export function EventHubClient({
           name: rosterName,
           slots,
           captainPlayerId,
-          boosterOne: boosterOne || null,
-          boosterOnePlayerId: boosterOne ? boosterOnePlayerId : null,
-          boosterTwo: boosterTwo || null,
-          boosterTwoPlayerId: boosterTwo ? boosterTwoPlayerId : null,
         }),
       });
       const json = await res.json();
       if (!res.ok) {
+        if (res.status === 403) setData((previous) => ({ ...previous, draftClosed: true }));
         session.showToast("error", json.error ?? "Erro ao guardar equipa.");
         return;
       }
@@ -142,7 +237,32 @@ export function EventHubClient({
     }
   }
 
+  async function handleSaveBoosters(assignments: BoosterAssignmentInput[]): Promise<string | null> {
+    if (!session.user) return "Inicia sessão para atribuir boosters.";
+    if (!session.roster?.id) return "Guarda a tua equipa antes de atribuir boosters.";
+
+    setSavingBoosters(true);
+    try {
+      const res = await fetch("/api/boosters", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ assignments }),
+      });
+      const json = await res.json();
+      if (!res.ok) return json.error ?? "Erro ao guardar o booster.";
+
+      session.setRoster(json.roster);
+      await refreshTournament().catch(() => undefined);
+      return null;
+    } catch {
+      return "Erro de rede ao guardar o booster.";
+    } finally {
+      setSavingBoosters(false);
+    }
+  }
+
   const { tournament, teams, players, matches, leaderboard, participantCount } = data;
+  const hasBroadcast = tournament.hltvId === MAIN_TOURNAMENT_HLTV_ID;
 
   const groupATeams = useMemo(
     () => teams.filter((t) => t.groupName === "Group A"),
@@ -212,16 +332,14 @@ export function EventHubClient({
   function togglePlayerFromOutside(player: PlayerDTO) {
     setInspectPlayer(null);
     setTab("my-team");
-    if (tournament.draftLocked && session.user?.role !== "admin") {
-      session.showToast("error", "O mercado está fechado de momento.");
+    if (draftLocked) {
+      session.showToast("error", "A Fantasy está fechada para novas equipas e alterações.");
       return;
     }
     if (selectedIds.has(player.id)) {
       const next = slots.filter((slot) => slot.playerId !== player.id);
       setSlots(next);
       if (captainPlayerId === player.id) setCaptainPlayerId(next[0]?.playerId ?? null);
-      if (boosterOnePlayerId === player.id) setBoosterOnePlayerId(null);
-      if (boosterTwoPlayerId === player.id) setBoosterTwoPlayerId(null);
       return;
     }
     const sameTeam = slots.filter((s) => playerById.get(s.playerId)?.teamId === player.teamId).length;
@@ -234,13 +352,16 @@ export function EventHubClient({
     } else if (player.price > tournament.budgetCap - draftSpent) {
       session.showToast("error", "Não tens budget suficiente para este jogador.");
     } else {
-      const role = FANTASY_ROLES.find((r) => !slots.some((x) => x.assignedRole === r.id))?.id ?? "Fragger";
+      const role = suggestDefaultRole(
+        player.primaryRole,
+        new Set(slots.map((slot) => slot.assignedRole))
+      );
       setSlots([...slots, { playerId: player.id, assignedRole: role }]);
       if (slots.length === 0) setCaptainPlayerId(player.id);
     }
   }
 
-  const isFullWidthTab = tab === "my-team";
+  const isFullWidthTab = tab === "my-team" || tab === "broadcast";
 
   const renderStandings = (title: string, list: TeamDTO[]) => (
     <div className="hltv-box overflow-hidden">
@@ -431,9 +552,9 @@ export function EventHubClient({
       <div className="hltv-box mb-3 overflow-hidden">
         <div className={`relative flex flex-col justify-between overflow-hidden ${tab === "my-team" ? "min-h-[100px] sm:min-h-[110px]" : "min-h-[150px] sm:min-h-[168px]"}`}>
           <img
-            src="/images/ric-x-banner.png"
-            alt="Roman Imperium Cup X Arena"
-            className="absolute inset-0 h-full w-full -scale-x-100 object-cover object-center"
+            src="/images/ric-x-banner.jpg"
+            alt="Roman Imperium Cup X — Vila Nova de Gaia"
+            className="absolute inset-0 h-full w-full object-cover object-center"
           />
           <div className="absolute inset-0 bg-gradient-to-r from-[#12171d]/95 via-[#161e26]/70 to-[#12171d]/35" />
           <div className="relative z-10 flex flex-1 flex-col justify-between gap-3 p-4 sm:flex-row sm:items-end">
@@ -441,17 +562,17 @@ export function EventHubClient({
               <div className="h-16 w-16 shrink-0 overflow-hidden rounded-[2px] border border-[#e5a93c]/60 bg-[#202933] sm:h-20 sm:w-20">
                 <img
                   src="/images/ric-x-logo.png"
-                  alt="Roman Imperium Cup X Logo"
-                  className="h-full w-full object-cover"
+                  alt="Emblema Roman Imperium Cup X"
+                  className="h-full w-full object-contain p-1.5"
                 />
               </div>
               <div>
-                <div className="mb-1 flex flex-wrap items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#929a9e]">
-                  <span>HLTV Event #{tournament.hltvId}</span>
+                <div className="mb-1 flex flex-wrap items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#c3cfd8]">
+                  <span>Vila Nova de Gaia, PT</span>
                   <span>·</span>
-                  <span className="text-[#4b8bc7]">{tournament.currentStage}</span>
+                  <span className="text-[#6cb3e8]">{tournament.currentStage}</span>
                   <span>·</span>
-                  {tournament.draftLocked ? (
+                  {draftLocked ? (
                     <span className="inline-flex items-center gap-0.5 rounded-[2px] bg-[#d9534f]/25 px-1.5 py-0.5 text-[#f2a29f]">
                       <Lock className="h-2.5 w-2.5" /> Draft Trancado
                     </span>
@@ -466,9 +587,11 @@ export function EventHubClient({
                   <span className="text-[#e5a93c]">Fantasy</span>
                 </h1>
                 <p className="mt-0.5 text-xs text-[#d5d9dc]/85">
-                  Cria a tua equipa de 5 jogadores com{" "}
-                  <strong className="tabular-nums text-white">$1,000,000</strong>{" "}
-                  de orçamento · Preços equilibrados automaticamente
+                  {draftLocked ? "A criação e edição de equipas estão fechadas." : (
+                    <>Cria a tua equipa de 5 jogadores com{" "}
+                      <strong className="tabular-nums text-white">{formatPrice(tournament.budgetCap)}</strong>{" "}
+                      de orçamento.</>
+                  )}
                 </p>
               </div>
             </div>
@@ -478,19 +601,19 @@ export function EventHubClient({
                 type="button"
                 onClick={() => {
                   setTab("my-team");
-                  if (tab === "my-team") document.getElementById("mercado-jogadores")?.scrollIntoView({ behavior: "smooth" });
+                  if (tab === "my-team") document.getElementById(draftLocked ? "draft-title" : "mercado-jogadores")?.scrollIntoView({ behavior: "smooth" });
                 }}
                 className="hltv-btn-primary flex items-center gap-1.5 whitespace-nowrap px-4 py-2 text-xs"
               >
                 <Zap className="h-3.5 w-3.5" />
-                Escolher jogadores
+                {draftLocked ? "Ver a minha equipa" : "Escolher jogadores"}
               </button>
               <Link
                 href="/pricing"
                 className="hltv-btn-secondary flex items-center gap-1.5 whitespace-nowrap px-3 py-2 text-xs"
               >
                 <SlidersHorizontal className="h-3.5 w-3.5 text-[#4b8bc7]" />
-                Preços &amp; API
+                {session.user?.role === "admin" ? "Preços & API" : "Tabela de Preços"}
               </Link>
             </div>
           </div>
@@ -506,7 +629,7 @@ export function EventHubClient({
             },
             {
               icon: Trophy,
-              label: "Prize Pool",
+              label: "Prémios",
               value: formatPrice(tournament.prizePool),
             },
             {
@@ -521,8 +644,8 @@ export function EventHubClient({
             },
             {
               icon: Zap,
-              label: "Managers Fantasy",
-              value: `${participantCount} equipas`,
+              label: "Participantes",
+              value: `${participantCount} equipas fantasy`,
             },
           ].map((meta) => {
             const Icon = meta.icon;
@@ -552,6 +675,7 @@ export function EventHubClient({
                 label: `A Minha Equipa (${slots.length}/5)`,
               },
               { id: "overview", label: "Resumo do evento" },
+              ...(hasBroadcast ? [{ id: "broadcast", label: "Transmissão" }] : []),
               { id: "players", label: "Lista de jogadores" },
               { id: "leaderboard", label: "Classificação" },
               { id: "rules", label: "Regras & Pontos" },
@@ -561,6 +685,7 @@ export function EventHubClient({
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
+              aria-pressed={tab === t.id}
               className={`shrink-0 whitespace-nowrap border-r border-[#161a1f] px-4 py-2.5 text-xs font-bold uppercase tracking-wider transition-colors ${
                 tab === t.id
                   ? "border-b-2 border-b-[#4b8bc7] bg-[#2d3844] text-white"
@@ -571,10 +696,19 @@ export function EventHubClient({
             </button>
           ))}
         </div>
-        <div className="border-t border-[#364653] bg-[#202c36] px-4 py-2 text-[10px] text-[#aabcc8]">
-          <strong className="mr-1.5 uppercase tracking-wider text-[#d4b879]">Demonstração</strong>
-          Preços estimados; estatísticas e resultados de exemplo não são dados em direto da HLTV.
+        <div className="border-t border-[#364653] bg-[#202c36] px-4 py-2.5 text-xs text-[#c3cfd8]">
+          <strong className="mr-1.5 uppercase tracking-wider text-[#d4b879]">Nota</strong>
+          Preços definidos para o evento; resultados e estatísticas atualizados pela organização.
         </div>
+        {!draftLocked && data.draftTestClosesAt !== null && (
+          <p className="border-t border-[#6e5831] bg-[#382d1c] px-4 py-2.5 text-xs text-[#f3d69c]">
+            <strong>Draft reaberto para teste.</strong> Fecha automaticamente às{" "}
+            <time dateTime={new Date(data.draftTestClosesAt).toISOString()}>
+              {new Intl.DateTimeFormat("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(data.draftTestClosesAt)}
+            </time>{" "}
+            (Lisboa). As equipas guardadas contam para a classificação.
+          </p>
+        )}
       </div>
 
       {/* Main Content Layout */}
@@ -589,24 +723,28 @@ export function EventHubClient({
         <div className={isFullWidthTab ? "w-full" : "min-w-0 space-y-3 lg:col-span-9"}>
           {tab === "overview" && (
             <>
-              {/* Direct answer banner about HLTV API & Balanced Pricing */}
-              <div className="hltv-box flex flex-col gap-3 border-l-2 border-l-[#4b8bc7] bg-[#24303c] p-3.5 sm:flex-row sm:items-center sm:justify-between">
+              {/* Event guide banner */}
+              <div className="hltv-box flex flex-col gap-3 border-l-2 border-l-[#4b8bc7] bg-[#24303c] p-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-start gap-2.5">
                   <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#4b8bc7]" />
-                  <div className="text-xs">
+                  <div className="text-sm">
                     <div className="font-bold text-white">
-                      Sobre a API da HLTV &amp; os Preços Equilibrados da Roman Imperium Cup X
+                      Roman Imperium Cup X · Guia do evento
                     </div>
-                    <p className="mt-0.5 text-[#d5d9dc]/85">
-                      Esta é uma Fantasy independente inspirada na HLTV, com base de dados própria e preços estimados. As estatísticas, classificações e resultados apresentados são exemplos e devem ser confirmados pela organização; não existe sincronização automática com a HLTV. O painel de administração permite introduzir dados manualmente.
+                    <p className="mt-0.5 text-[#c3cfd8]">
+                      Treze equipas, quatro dias de competição em Vila Nova de Gaia e um
+                      orçamento de {formatPrice(tournament.budgetCap)} para montares a tua
+                      equipa. Escolhe cinco jogadores, define um capitão e acompanha a
+                      classificação das tuas ligas.
                     </p>
                   </div>
                 </div>
                 <Link
                   href="/pricing"
-                  className="hltv-btn-secondary inline-flex shrink-0 items-center gap-1 whitespace-nowrap px-3 py-1.5 text-[11px]"
+                  className="hltv-btn-secondary inline-flex shrink-0 items-center gap-1 whitespace-nowrap px-3 py-2 text-xs"
                 >
-                  Ver Fórmula &amp; API <ArrowRight className="h-3 w-3" />
+                  {session.user?.role === "admin" ? "Preços & API" : "Tabela de Preços"}{" "}
+                  <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
               </div>
 
@@ -793,23 +931,22 @@ export function EventHubClient({
           {tab === "my-team" && (
             <DraftBuilder
               tournament={tournament}
+              draftLocked={draftLocked}
               teams={teams}
               players={players}
               user={session.user}
-              rosterName={rosterName}
+              rosterName={draftLocked ? session.roster?.name ?? "" : rosterName}
               setRosterName={setRosterName}
-              slots={slots}
+              slots={draftLocked ? session.roster?.slots ?? [] : slots}
               setSlots={setSlots}
-              captainPlayerId={captainPlayerId}
+              captainPlayerId={draftLocked ? session.roster?.captainPlayerId ?? null : captainPlayerId}
               setCaptainPlayerId={setCaptainPlayerId}
-              boosterOne={boosterOne}
-              setBoosterOne={setBoosterOne}
-              boosterOnePlayerId={boosterOnePlayerId}
-              setBoosterOnePlayerId={setBoosterOnePlayerId}
-              boosterTwo={boosterTwo}
-              setBoosterTwo={setBoosterTwo}
-              boosterTwoPlayerId={boosterTwoPlayerId}
-              setBoosterTwoPlayerId={setBoosterTwoPlayerId}
+              matches={matches}
+              rosterExists={Boolean(session.roster?.id)}
+               savedPlayerIds={session.roster?.slots.map((slot) => slot.playerId) ?? []}
+              savedBoosterAssignments={session.roster?.boosterAssignments ?? []}
+              savingBoosters={savingBoosters}
+              onSaveBoosters={handleSaveBoosters}
               saving={saving}
               onSave={handleSaveRoster}
               onOpenAuth={session.openAuth}
@@ -823,7 +960,7 @@ export function EventHubClient({
               teams={teams}
               selectedIds={selectedIds}
               onInspectPlayer={setInspectPlayer}
-              onSelectPlayer={togglePlayerFromOutside}
+              onSelectPlayer={draftLocked ? undefined : togglePlayerFromOutside}
             />
           )}
 
@@ -835,12 +972,14 @@ export function EventHubClient({
             />
           )}
 
+          {hasBroadcast && tab === "broadcast" && <RomanBroadcast />}
+
           {tab === "rules" && (
             <div className="space-y-3">
               <div className="hltv-box overflow-hidden">
                 <div className="hltv-box-header flex items-center gap-1.5">
                   <BookOpen className="h-3.5 w-3.5 text-[#4b8bc7]" />
-                  <span>Sistema de Pontuação (Estilo HLTV Fantasy)</span>
+                  <span>Sistema de Pontuação</span>
                 </div>
                 <div className="grid gap-3 p-4 text-xs sm:grid-cols-2">
                   {[
@@ -883,14 +1022,19 @@ export function EventHubClient({
 
               <div className="hltv-box overflow-hidden">
                 <div className="hltv-box-header">
-                  Roles Fantasy (cada role só pode ser usada 1×)
+                  Roles HLTV ({FANTASY_ROLES.length})
                 </div>
+                <p className="border-b border-[#161a1f] bg-[#202933] px-3 py-2 text-[11px] text-[#a9bdc9]">
+                  Cada role só pode ser usada uma vez no plantel e fica fixa quando o torneio começa.
+                  O bónus máximo vale +{ROLE_POINTS.major}, o pequeno vale +{ROLE_POINTS.minor} e falhar ambos os critérios vale {ROLE_POINTS.penalty}.
+                  {usesLegacyFantasyRoles(tournament.hltvId) && " Estas regras são para os próximos torneios. O torneio atual mantém as roles e a pontuação originais."}
+                </p>
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-[#161a1f] bg-[#1a222b] text-[10px] uppercase text-[#929a9e]">
                     <tr>
                       <th className="px-3 py-2">Role</th>
-                      <th className="px-3 py-2">Trigger Major (+5)</th>
-                      <th className="px-3 py-2">Trigger Minor (+2)</th>
+                      <th className="px-3 py-2">Bónus máximo (+5)</th>
+                      <th className="px-3 py-2">Bónus pequeno (+2)</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#161a1f]">
@@ -913,8 +1057,13 @@ export function EventHubClient({
 
               <div className="hltv-box overflow-hidden">
                 <div className="hltv-box-header">
-                  Boosters (escolhe até 2 para o torneio)
+                  Boosters HLTV (18 · uso único · +5 pts se acertar num mapa)
                 </div>
+                <p className="border-b border-[#161a1f] bg-[#202933] px-3 py-2 text-[11px] text-[#a9bdc9]">
+                  Cada booster só pode ser usado uma vez por torneio, num jogador e num jogo, antes
+                  de esse jogo começar. O trigger é avaliado mapa a mapa: se acontecer em pelo menos
+                  um mapa, ganha +5 pts; se falhar, fica em 0.
+                </p>
                 <div className="grid gap-2.5 p-3 sm:grid-cols-2 lg:grid-cols-3">
                   {FANTASY_BOOSTERS.map((b) => (
                     <div
@@ -1130,7 +1279,7 @@ export function EventHubClient({
         player={inspectPlayer}
         onClose={() => setInspectPlayer(null)}
         inDraft={inspectPlayer ? selectedIds.has(inspectPlayer.id) : false}
-        onToggleDraft={togglePlayerFromOutside}
+        onToggleDraft={draftLocked ? undefined : togglePlayerFromOutside}
       />
       <RosterInspectModal
         rosterId={inspectRosterId}

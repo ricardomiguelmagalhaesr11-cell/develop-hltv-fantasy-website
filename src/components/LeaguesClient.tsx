@@ -182,11 +182,7 @@ export function LeaguesClient({
           Ligas Fantasy — Roman Imperium Cup X
         </h1>
         <p className="text-xs text-[#929a9e]">
-          Cria uma liga privada para desafiar amigos ou a tua comunidade de CS2 com código de convite instantâneo. Dica: experimenta entrar na liga VIP com o código{" "}
-          <code className="rounded-[2px] bg-[#1a222b] px-1.5 py-0.5 text-[#e5a93c]">
-            GAIA-LAN
-          </code>
-          .
+          Cria uma liga para desafiar os teus amigos ou entra numa liga com um código de convite.
         </p>
       </div>
 
@@ -252,8 +248,9 @@ export function LeaguesClient({
                 required
                 value={inviteCode}
                 onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
-                placeholder="Ex: GAIA-LAN ou PTCS2-2026"
-                className="hltv-input flex-1 font-mono uppercase tracking-wider"
+                 aria-label="Código de convite"
+                 placeholder="Código de convite"
+                 className="hltv-input min-w-0 flex-1 font-mono uppercase tracking-wider"
               />
               <button
                 type="submit"

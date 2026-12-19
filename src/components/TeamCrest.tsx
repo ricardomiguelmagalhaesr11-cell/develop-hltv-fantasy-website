@@ -40,7 +40,7 @@ export function TeamCrest({
         width={box}
         height={box}
         alt={`Emblema ${code}`}
-        className={`shrink-0 object-contain ${className}`}
+         className={`shrink-0 object-contain ${logo === "zotix" ? "invert " : ""}${className}`}
         loading="lazy"
         onError={() => setFailedLogo(logo)}
       />

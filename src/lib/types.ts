@@ -1,4 +1,5 @@
 import type { PriceBreakdown, PricingConfig } from "@/db/schema";
+import type { FantasyRoleMetrics } from "./scoring";
 
 export interface UserDTO {
   id: number;
@@ -142,6 +143,9 @@ export interface LeaderboardEntryDTO {
 
 export interface TournamentPayloadDTO {
   tournament: TournamentDTO;
+  draftClosesAt: number | null;
+  draftTestClosesAt: number | null;
+  draftClosed: boolean;
   participantCount: number;
   teams: TeamDTO[];
   players: PlayerDTO[];
@@ -163,11 +167,43 @@ export interface RosterMatchLogDTO {
   rating: number;
   basePts: number;
   rolePts: number;
-  roleTier: "major" | "minor" | "none";
+  roleTier: "major" | "minor" | "penalty" | "none";
   roleReason: string;
+  boosterId: string | null;
+  boosterLabel: string | null;
+  boosterTriggered: boolean | null;
+  boosterTriggerMaps: string[];
   boosterPts: number;
   captainBonus: number;
   finalPts: number;
+}
+
+export type BoosterAssignmentStatus =
+  | "pending"
+  | "in_progress"
+  | "triggered"
+  | "failed";
+
+export interface BoosterAssignmentInput {
+  boosterId: string;
+  playerId: number;
+  matchId: number;
+}
+
+export interface BoosterAssignmentDTO {
+  id: number;
+  boosterId: string;
+  playerId: number;
+  matchId: number;
+  playerNickname: string;
+  matchStage: string;
+  matchStatus: string;
+  opponentCode: string;
+  scheduledAt: string;
+  status: BoosterAssignmentStatus;
+  points: number;
+  triggerMaps: string[];
+  locked: boolean;
 }
 
 export interface RosterSlotDetailDTO {
@@ -200,11 +236,104 @@ export interface RosterDetailDTO {
   totalPoints: number;
   lastDelta: number;
   captainPlayerId: number | null;
-  boosterOne: string | null;
-  boosterOnePlayerId: number | null;
-  boosterTwo: string | null;
-  boosterTwoPlayerId: number | null;
+  boosterAssignments: BoosterAssignmentDTO[];
   isComplete: boolean;
   updatedAt: string | Date;
   slots: RosterSlotDetailDTO[];
+}
+
+export type MatchStatsSource = "cito" | "database" | "unavailable" | "not_started";
+
+export interface MatchStatLineDTO {
+  id: number;
+  playerId: number;
+  teamId: number;
+  nickname: string;
+  teamCode: string;
+  kills: number;
+  deaths: number;
+  assists: number;
+  flashAssists: number;
+  adr: number;
+  kast: number;
+  rating: number;
+  openingKills: number;
+  awpKills: number;
+  clutches: number;
+  multiKills: number;
+  roleMetrics: FantasyRoleMetrics | null;
+  baseFantasyPoints: number;
+}
+
+export interface MatchMapStatLineDTO {
+  id: number;
+  matchId: number;
+  mapNumber: number;
+  mapName: string;
+  playerId: number;
+  teamId: number;
+  nickname: string;
+  teamCode: string;
+  roundsPlayed: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  flashAssists: number;
+  damageAssists: number;
+  headshots: number;
+  kastRounds: number;
+  clutchesWon: number;
+  tradeKills: number;
+  tradedDeaths: number;
+  savedLostRounds: number;
+  knifeKills: number;
+  zeusKills: number;
+  shotgunKills: number;
+  smgKills: number;
+  grenadeKills: number;
+  quadRounds: number;
+  bestPistolRound: boolean;
+  topOfScoreboard: boolean;
+  bottomOfScoreboard: boolean;
+  aimBot: boolean;
+}
+
+export interface BoosterRateDTO {
+  triggered: number;
+  sample: number;
+  pct: number | null;
+  supported: boolean;
+}
+
+export interface RoleScoreDTO {
+  points: number;
+  tier: "major" | "minor" | "penalty" | "none";
+  reason: string;
+}
+
+export interface RoleRateDTO {
+  sample: number;
+  major: number;
+  minor: number;
+  penalty: number;
+  none: number;
+  successPct: number | null;
+}
+
+export interface MatchPowerPlayerDTO {
+  playerId: number;
+  nickname: string;
+  teamId: number;
+  teamCode: string;
+  boosterRates: Record<string, BoosterRateDTO>;
+  roleRates: Record<string, RoleRateDTO>;
+}
+
+export interface MatchStatsPayloadDTO {
+  matchId: number;
+  source: MatchStatsSource;
+  fetchedAt: string | null;
+  stats: MatchStatLineDTO[];
+  maps: MatchMapStatLineDTO[];
+  power: MatchPowerPlayerDTO[];
 }

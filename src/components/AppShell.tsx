@@ -58,24 +58,28 @@ export function AppShell({
         {children}
       </main>
 
-      <footer className="mt-8 border-t border-[#161a1f] bg-[#202933] py-4 text-[11px] text-[#929a9e]">
+      <footer className="mt-8 border-t border-[#161a1f] bg-[#202933] py-4 text-xs text-[#929a9e]">
         <div className="mx-auto flex max-w-[1180px] flex-col items-start justify-between gap-2 px-3 sm:flex-row sm:items-center">
           <div>
             <span className="font-bold text-[#d5d9dc]">ImperiumTV Fantasy</span>{" "}
-            — Plataforma independente criada para a{" "}
-            <span className="text-[#d5d9dc]">Roman Imperium Cup X (#9481)</span>
-            , Vila Nova de Gaia, Portugal. Sem afiliação oficial com a HLTV.org.
+            — projeto independente para a{" "}
+            <span className="text-[#d5d9dc]">Roman Imperium Cup X</span>, Vila Nova de Gaia, Portugal.
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-4">
             <Link href="/pricing" className="text-[#4b8bc7] hover:underline">
-              Motor de Preços &amp; API
+              Preços
             </Link>
             <Link href="/matches" className="text-[#4b8bc7] hover:underline">
               Calendário
             </Link>
-            <Link href="/admin" className="text-[#4b8bc7] hover:underline">
-              Painel Organizador
+            <Link href="/leagues" className="text-[#4b8bc7] hover:underline">
+              Ligas
             </Link>
+            {user?.role === "admin" && (
+              <Link href="/admin" className="text-[#e5a93c] hover:underline">
+                Painel Admin
+              </Link>
+            )}
           </div>
         </div>
       </footer>

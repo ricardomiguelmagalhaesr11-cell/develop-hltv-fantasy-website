@@ -1,5 +1,15 @@
 @import "tailwindcss";
 
+@theme {
+  --font-sans: system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --text-xs: 0.9375rem;
+  --text-xs--line-height: 1.35rem;
+  --text-sm: 1rem;
+  --text-sm--line-height: 1.45rem;
+  --text-base: 1.125rem;
+  --text-base--line-height: 1.4;
+}
+
 :root {
   --bg-canvas: #1b1f23;
   --bg-surface: #2d3844;
@@ -19,19 +29,35 @@
 }
 
 @layer base {
+  html {
+    font-family: var(--font-sans);
+    font-size: 87.5%;
+  }
+
   html,
   body {
     background-color: var(--bg-canvas);
     color: var(--text-primary);
-    font-family: var(--font-open-sans), "Open Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-    font-size: 13px;
-    line-height: 1.45;
     overflow-x: clip;
     scroll-behavior: smooth;
   }
 
+  body {
+    font-size: var(--text-base);
+    line-height: var(--text-base--line-height);
+  }
+
   * {
     border-color: var(--border-inner);
+  }
+}
+
+@layer components {
+  .hltv-box-header,
+  .hltv-btn-primary,
+  .hltv-btn-secondary,
+  .hltv-input {
+    font-size: var(--text-sm);
   }
 }
 
@@ -49,8 +75,7 @@
 .hltv-box-header {
   background-color: var(--bg-surface-dark);
   border-bottom: 1px solid var(--border-outer);
-  padding: 7px 12px;
-  font-size: 11px;
+  padding: 8px 12px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -63,7 +88,6 @@
   border: 1px solid #245782;
   border-radius: 2px;
   font-weight: 700;
-  font-size: 12px;
   transition: background-color 120ms ease;
 }
 
@@ -82,7 +106,6 @@
   border: 1px solid var(--border-inner);
   border-radius: 2px;
   font-weight: 600;
-  font-size: 12px;
   transition: background-color 120ms ease, border-color 120ms ease;
 }
 
@@ -96,13 +119,35 @@
   color: var(--text-strong);
   border: 1px solid var(--border-inner);
   border-radius: 2px;
-  font-size: 12px;
-  padding: 6px 10px;
+  padding: 7px 10px;
   outline: none;
 }
 
 .hltv-input:focus {
   border-color: var(--accent-link);
+}
+
+/* Readability floor: bump the smallest legacy utility sizes across the UI. */
+.text-\[8px\],
+.text-\[9px\] {
+  font-size: 0.8125rem;
+  line-height: var(--tw-leading, 1.05rem);
+}
+
+.text-\[10px\] {
+  font-size: 0.875rem;
+  line-height: var(--tw-leading, 1.2rem);
+}
+
+.text-\[11px\],
+.text-\[12px\] {
+  font-size: var(--text-xs);
+  line-height: var(--tw-leading, 1.3rem);
+}
+
+.text-\[13px\] {
+  font-size: var(--text-sm);
+  line-height: var(--tw-leading, 1.35rem);
 }
 
 /* Custom sleek dark scrollbar */

@@ -68,18 +68,6 @@ export function AuthModal({
     }
   }
 
-  function fillDemo(type: "user" | "admin") {
-    setMode("login");
-    setError(null);
-    if (type === "admin") {
-      setIdentifier("admin@romanimperium.pt");
-      setPassword("admin123");
-    } else {
-      setIdentifier("jogador@romanimperium.pt");
-      setPassword("demo123");
-    }
-  }
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
@@ -146,14 +134,7 @@ export function AuthModal({
             </div>
           )}
 
-          <a
-            href="/api/auth/twitch"
-            className="flex w-full items-center justify-center gap-2 rounded-[2px] border border-[#7d5bbe] bg-[#6441a5] px-3 py-2.5 text-xs font-extrabold text-white transition-colors hover:bg-[#7652b8]"
-          >
-            <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4 fill-current"><path d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0 1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"/></svg>
-            Continuar com a Twitch
-          </a>
-          <p className="text-center text-[10px] text-[#929a9e]">Recomendado para login rápido com a tua conta Twitch.</p>
+          <TwitchSignIn />
 
           <div className="flex items-center gap-3">
             <div className="h-px flex-1 bg-[#3a4654]" />
@@ -237,7 +218,7 @@ export function AuthModal({
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="nome@exemplo.pt"
+                  placeholder="email@dominio.pt"
                   className="hltv-input w-full"
                 />
               </div>
@@ -277,32 +258,55 @@ export function AuthModal({
           </button>
 
         </form>
-
-          <div className="border-t border-[#3a4654] pt-3">
-            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#929a9e]">
-              Contas de demonstração rápidas
-            </p>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => fillDemo("user")}
-                className="hltv-btn-secondary px-2 py-1.5 text-left text-[11px]"
-              >
-                <div className="font-bold text-[#d5d9dc]">🇵🇹 GaiaFragger</div>
-                <div className="text-[10px] text-[#929a9e]">Jogador Demo</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => fillDemo("admin")}
-                className="hltv-btn-secondary px-2 py-1.5 text-left text-[11px]"
-              >
-                <div className="font-bold text-[#e5a93c]">★ ImperiumAdmin</div>
-                <div className="text-[10px] text-[#929a9e]">Organizador / Admin</div>
-              </button>
-            </div>
-          </div>
         </div>
       </div>
     </div>
   );
+}
+
+function TwitchSignIn() {
+  const [status, setStatus] = useState<"checking" | "available" | "not_configured" | "unreachable">("checking");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function checkStatus() {
+      try {
+        const res = await fetch("/api/auth/twitch/status", {
+          cache: "no-store",
+          credentials: "omit",
+          signal: controller.signal,
+        });
+        const data = res.ok ? await res.json() : null;
+        if (!controller.signal.aborted) {
+          setStatus(data?.configured === true ? "available" : data?.configured === false ? "not_configured" : "unreachable");
+        }
+      } catch {
+        if (!controller.signal.aborted) setStatus("unreachable");
+      }
+    }
+    void checkStatus();
+    return () => controller.abort();
+  }, []);
+
+  if (status === "available") {
+    return (
+      <>
+        <a
+          href="/api/auth/twitch"
+          className="flex w-full items-center justify-center gap-2 rounded-[2px] border border-[#7d5bbe] bg-[#6441a5] px-3 py-2.5 text-xs font-extrabold text-white transition-colors hover:bg-[#7652b8]"
+        >
+          <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4 fill-current"><path d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0 1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"/></svg>
+          Continuar com a Twitch
+        </a>
+        <p className="text-center text-[10px] text-[#929a9e]">Recomendado para login rápido com a tua conta Twitch.</p>
+      </>
+    );
+  }
+
+  const messages = {
+    checking: "A verificar se o login com a Twitch está disponível…",
+    not_configured: "O login com a Twitch ainda não está disponível. Podes usar o teu email e palavra-passe.",
+    unreachable: "Não foi possível verificar o login com a Twitch. Podes usar o teu email e palavra-passe.",
+  };
+  return <p role="status" className="text-center text-xs text-[#929a9e]">{messages[status]}</p>;
 }

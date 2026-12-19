@@ -26,7 +26,8 @@ export function TopNav({ user, onOpenAuth, onLogout }: TopNavProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const navItems = [
+  const isAdmin = user?.role === "admin";
+  const baseNavItems = [
     {
       href: "/events/9481/roman-imperium-cup-x",
       label: "Evento",
@@ -47,17 +48,22 @@ export function TopNav({ user, onOpenAuth, onLogout }: TopNavProps) {
     },
     {
       href: "/pricing",
-      label: "Preços & API",
+      label: isAdmin ? "Preços & API" : "Preços",
       match: (p: string) => p.startsWith("/pricing"),
       icon: SlidersHorizontal,
     },
-    {
-      href: "/admin",
-      label: "Admin",
-      match: (p: string) => p.startsWith("/admin"),
-      icon: ShieldCheck,
-    },
   ];
+  const navItems = isAdmin
+    ? [
+        ...baseNavItems,
+        {
+          href: "/admin",
+          label: "Admin",
+          match: (p: string) => p.startsWith("/admin"),
+          icon: ShieldCheck,
+        },
+      ]
+    : baseNavItems;
 
   return (
     <header className="sticky top-0 z-40 h-12 border-b border-[#161a1f] bg-[#202933]">
@@ -109,7 +115,7 @@ export function TopNav({ user, onOpenAuth, onLogout }: TopNavProps) {
             </span>
           </Link>
 
-          <nav className="hidden h-12 items-center md:flex">
+          <nav className="hidden h-12 items-center lg:flex">
             {navItems.map((item) => {
               const active = item.match(pathname);
               const Icon = item.icon;
@@ -177,7 +183,7 @@ export function TopNav({ user, onOpenAuth, onLogout }: TopNavProps) {
           <button
             type="button"
             onClick={() => setMobileOpen((v) => !v)}
-            className="hltv-btn-secondary p-1.5 md:hidden"
+            className="hltv-btn-secondary p-1.5 lg:hidden"
             aria-label="Menu"
           >
             {mobileOpen ? (
@@ -190,7 +196,7 @@ export function TopNav({ user, onOpenAuth, onLogout }: TopNavProps) {
       </div>
 
       {mobileOpen && (
-        <div className="border-b border-[#161a1f] bg-[#202933] px-3 py-2 md:hidden">
+        <div className="border-b border-[#161a1f] bg-[#202933] px-3 py-2 lg:hidden">
           <div className="flex flex-col gap-1">
             {navItems.map((item) => {
               const active = item.match(pathname);

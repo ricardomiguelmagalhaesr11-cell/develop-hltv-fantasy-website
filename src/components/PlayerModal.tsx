@@ -68,9 +68,6 @@ export function PlayerModal({
   const tier = getPlayerTier(player.price);
   const tm = TIER_META[tier];
 
-  const formatDelta = (val: number) =>
-    `${val >= 0 ? "+" : ""}${formatPrice(val)}`;
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
@@ -207,70 +204,12 @@ export function PlayerModal({
           ))}
         </div>
 
-        {/* Transparent Price Breakdown */}
         {bd && (
-          <div className="border-b border-[#161a1f] p-4">
-            <div className="mb-2.5 flex items-center justify-between">
-              <h4 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-white">
-                <TrendingUp className="h-3.5 w-3.5 text-[#4b8bc7]" />
-                Porque custa {formatPrice(player.price)}?
-              </h4>
-              <span
-                className={`rounded-[2px] px-2 py-0.5 text-[10px] font-bold uppercase ${
-                  bd.valueIndex >= 106
-                    ? "bg-[#4caf50]/20 text-[#4caf50]"
-                    : bd.valueIndex <= 94
-                    ? "bg-[#d9534f]/20 text-[#e09390]"
-                    : "bg-[#3a4654] text-[#d5d9dc]"
-                }`}
-              >
-                Índice de Valor: {bd.valueIndex} · ~{bd.expectedPts} pts/jogo
-              </span>
-            </div>
-
-            <div className="space-y-2 text-xs">
-              {[
-                {
-                  label: `Rating 2.1 (${formatRating(player.rating)})`,
-                  pct: Math.max(4, Math.min(100, Math.round(bd.ratingNorm * 100))),
-                  delta: bd.ratingDelta,
-                },
-                {
-                  label: `Força da Equipa (Rank efetivo #${bd.effectiveRank})`,
-                  pct: Math.max(4, Math.min(100, Math.round(bd.teamRankNorm * 100))),
-                  delta: bd.teamDelta,
-                },
-                {
-                  label: `ADR (${player.adr.toFixed(1)}) & KAST (${player.kast.toFixed(1)}%)`,
-                  pct: Math.max(4, Math.min(100, Math.round(bd.adrKastNorm * 100))),
-                  delta: bd.adrKastDelta,
-                },
-                {
-                  label: `Função (${player.primaryRole}) & Fase (${player.groupName})`,
-                  pct: Math.max(4, Math.min(100, Math.round(bd.roleStageNorm * 100))),
-                  delta: bd.roleStageDelta,
-                },
-              ].map((row) => (
-                <div key={row.label} className="grid grid-cols-12 items-center gap-2">
-                  <div className="col-span-5 text-[11px] text-[#d5d9dc]">
-                    {row.label}
-                  </div>
-                  <div className="col-span-5 h-2 overflow-hidden rounded-[1px] bg-[#1a222b]">
-                    <div
-                      className="h-full bg-[#2d6da3]"
-                      style={{ width: `${row.pct}%` }}
-                    />
-                  </div>
-                  <div
-                    className={`col-span-2 text-right tabular-nums text-[11px] font-bold ${
-                      row.delta >= 0 ? "text-[#4caf50]" : "text-[#e09390]"
-                    }`}
-                  >
-                    {formatDelta(row.delta)}
-                  </div>
-                </div>
-              ))}
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#161a1f] p-4 text-xs">
+            <span className="flex items-center gap-1.5 font-bold text-white">
+              <TrendingUp className="h-3.5 w-3.5 text-[#4b8bc7]" /> Índice de valor: {bd.valueIndex}
+            </span>
+            <span className="text-[#aabcc8]">~{bd.expectedPts} pontos por jogo</span>
           </div>
         )}
 

@@ -3,22 +3,25 @@ import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import {
+  fantasyBoosterAssignments,
   fantasyRosterPlayers,
   fantasyRosters,
   leagueMembers,
   leagues,
+  matches,
   players,
 } from "@/db/schema";
+import { ensureFantasyBoosterSchema } from "@/db/ensure-booster-schema";
 import { getCurrentUser } from "@/lib/auth";
-import { FANTASY_BOOSTERS, FANTASY_ROLES } from "@/lib/constants";
+import { isMatchLocked } from "@/lib/booster-triggers";
+import { getFantasyRole } from "@/lib/constants";
 import {
   getMainTournament,
   getRosterBreakdown,
+  loadDraftCutoff,
   recalculateStandingsAndScores,
 } from "@/lib/tournament-service";
 
-const VALID_ROLES = new Set(FANTASY_ROLES.map((r) => r.id));
-const VALID_BOOSTERS = new Set(FANTASY_BOOSTERS.map((b) => b.id));
 
 const saveRosterSchema = z.object({
   name: z
@@ -35,10 +38,6 @@ const saveRosterSchema = z.object({
     )
     .max(5, "Uma equipa Fantasy tem no máximo 5 jogadores."),
   captainPlayerId: z.number().int().positive().nullable().optional(),
-  boosterOne: z.string().nullable().optional(),
-  boosterOnePlayerId: z.number().int().positive().nullable().optional(),
-  boosterTwo: z.string().nullable().optional(),
-  boosterTwoPlayerId: z.number().int().positive().nullable().optional(),
 });
 
 export async function GET() {
@@ -86,12 +85,13 @@ export async function PUT(req: Request) {
       return NextResponse.json({ error: "Torneio não encontrado." }, { status: 404 });
     }
 
-    if (tournament.draftLocked && user.role !== "admin") {
-      return NextResponse.json(
-        { error: "O mercado/draft está trancado. Não é possível alterar o lineup agora." },
-        { status: 403 }
-      );
-    }
+    const draftClosesAt = await loadDraftCutoff(tournament);
+    const draftIsClosed = () => draftClosesAt !== null && draftClosesAt <= Date.now();
+    const closedResponse = () => NextResponse.json(
+      { error: "A Fantasy está fechada. Já não podes criar nem alterar equipas." },
+      { status: 403 }
+    );
+    if (draftIsClosed()) return closedResponse();
 
     const body = await req.json();
     const parsed = saveRosterSchema.safeParse(body);
@@ -102,15 +102,20 @@ export async function PUT(req: Request) {
       );
     }
 
-    const {
-      name,
-      slots,
-      captainPlayerId,
-      boosterOne,
-      boosterOnePlayerId,
-      boosterTwo,
-      boosterTwoPlayerId,
-    } = parsed.data;
+    const { name, slots, captainPlayerId } = parsed.data;
+    const [existing] = await db
+      .select({ id: fantasyRosters.id })
+      .from(fantasyRosters)
+      .where(and(eq(fantasyRosters.tournamentId, tournament.id), eq(fantasyRosters.userId, user.id)))
+      .limit(1);
+    const previousSlots = existing && slots.some((slot) => !getFantasyRole(slot.assignedRole))
+      ? await db
+          .select({ playerId: fantasyRosterPlayers.playerId, assignedRole: fantasyRosterPlayers.assignedRole })
+          .from(fantasyRosterPlayers)
+          .where(eq(fantasyRosterPlayers.rosterId, existing.id))
+      : [];
+    const previousRoles = new Map(previousSlots.map((slot) => [slot.playerId, slot.assignedRole]));
+
 
     // Validate unique players & roles
     const uniquePlayerIds = new Set<number>();
@@ -124,7 +129,7 @@ export async function PUT(req: Request) {
       }
       uniquePlayerIds.add(s.playerId);
 
-      if (!VALID_ROLES.has(s.assignedRole)) {
+      if (!getFantasyRole(s.assignedRole) && previousRoles.get(s.playerId) !== s.assignedRole) {
         return NextResponse.json(
           { error: `Role inválida: ${s.assignedRole}` },
           { status: 400 }
@@ -199,34 +204,23 @@ export async function PUT(req: Request) {
         ? captainPlayerId
         : slots[0]?.playerId ?? null;
 
-    const cleanB1 =
-      boosterOne &&
-      VALID_BOOSTERS.has(boosterOne) &&
-      boosterOnePlayerId &&
-      uniquePlayerIds.has(boosterOnePlayerId)
-        ? { id: boosterOne, playerId: boosterOnePlayerId }
-        : null;
+    await ensureFantasyBoosterSchema();
 
-    const cleanB2 =
-      boosterTwo &&
-      VALID_BOOSTERS.has(boosterTwo) &&
-      boosterTwo !== cleanB1?.id &&
-      boosterTwoPlayerId &&
-      uniquePlayerIds.has(boosterTwoPlayerId)
-        ? { id: boosterTwo, playerId: boosterTwoPlayerId }
-        : null;
+    const orphanAssignments = existing ? (await db
+      .select({ id: fantasyBoosterAssignments.id, playerId: fantasyBoosterAssignments.playerId,
+        status: matches.status, scheduledAt: matches.scheduledAt })
+      .from(fantasyBoosterAssignments)
+      .innerJoin(matches, eq(matches.id, fantasyBoosterAssignments.matchId))
+      .where(eq(fantasyBoosterAssignments.rosterId, existing.id)))
+      .filter((assignment) => !uniquePlayerIds.has(assignment.playerId)) : [];
+    if (orphanAssignments.some((assignment) => isMatchLocked(assignment))) {
+      return NextResponse.json(
+        { error: "Não podes remover um jogador com um booster num jogo que já começou." },
+        { status: 409 }
+      );
+    }
 
-    // Upsert roster
-    const [existing] = await db
-      .select()
-      .from(fantasyRosters)
-      .where(
-        and(
-          eq(fantasyRosters.tournamentId, tournament.id),
-          eq(fantasyRosters.userId, user.id)
-        )
-      )
-      .limit(1);
+    if (draftIsClosed()) return closedResponse();
 
     let rosterId: number;
     if (existing) {
@@ -236,10 +230,6 @@ export async function PUT(req: Request) {
           name,
           totalSpent,
           captainPlayerId: safeCaptain,
-          boosterOne: cleanB1?.id ?? null,
-          boosterOnePlayerId: cleanB1?.playerId ?? null,
-          boosterTwo: cleanB2?.id ?? null,
-          boosterTwoPlayerId: cleanB2?.playerId ?? null,
           isComplete: slots.length === 5,
           updatedAt: new Date(),
         })
@@ -259,10 +249,6 @@ export async function PUT(req: Request) {
           name,
           totalSpent,
           captainPlayerId: safeCaptain,
-          boosterOne: cleanB1?.id ?? null,
-          boosterOnePlayerId: cleanB1?.playerId ?? null,
-          boosterTwo: cleanB2?.id ?? null,
-          boosterTwoPlayerId: cleanB2?.playerId ?? null,
           isComplete: slots.length === 5,
         })
         .returning({ id: fantasyRosters.id });
@@ -294,6 +280,13 @@ export async function PUT(req: Request) {
       );
     }
 
+    const orphanIds = orphanAssignments.map((assignment) => assignment.id);
+    if (orphanIds.length > 0) {
+      await db
+        .delete(fantasyBoosterAssignments)
+        .where(inArray(fantasyBoosterAssignments.id, orphanIds));
+    }
+
     await recalculateStandingsAndScores(tournament.id);
     const breakdown = await getRosterBreakdown(rosterId);
 
@@ -312,3 +305,4 @@ export async function PUT(req: Request) {
     );
   }
 }
+

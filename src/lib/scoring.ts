@@ -1,3 +1,15 @@
+import { ROLE_POINTS } from "./constants";
+
+export interface FantasyRoleMetrics {
+  roundsPlayed?: number;
+  supportRounds?: number;
+  headshots?: number;
+  smgKills?: number;
+  shotgunKills?: number;
+  tRating?: number;
+  ctRating?: number;
+}
+
 export interface StatLineInput {
   kills: number;
   deaths: number;
@@ -48,11 +60,66 @@ export function calculateMatchBasePoints(
   return { ratingPts, teamResultPts, sweepPts, clutchPts, total };
 }
 
-export function evaluateRoleBonus(
+type RoleResult = { points: number; tier: "major" | "minor" | "penalty" | "none"; reason: string };
+
+export function evaluateHltvRoleBonus(
   role: string,
   stat: StatLineInput,
-  won: boolean
-): { points: number; tier: "major" | "minor" | "none"; reason: string } {
+  metrics: FantasyRoleMetrics | null | undefined,
+  match: { won: boolean | null; bestOf: number; scoreA: number; scoreB: number; roundsA: number; roundsB: number }
+): RoleResult {
+  const missing: RoleResult = { points: 0, tier: "none", reason: "Sem dados para avaliar a role" };
+  const result = (tier: keyof typeof ROLE_POINTS, reason: string): RoleResult => ({ points: ROLE_POINTS[tier], tier, reason });
+  const bounds = (value: number | undefined, major: number, minor: number, unit: string, lower = false): RoleResult => {
+    if (value === undefined || !Number.isFinite(value)) return missing;
+    return result(
+      (lower ? value < major : value > major) ? "major" : (lower ? value <= minor : value >= minor) ? "minor" : "penalty",
+      `${value.toFixed(2)} ${unit}`
+    );
+  };
+  const rounds = metrics?.roundsPlayed ?? 0;
+  const rate = (value: number | undefined, total: number) => value !== undefined && total > 0 ? value / total : undefined;
+  const percentage = (value: number | undefined, total: number) => value !== undefined && total > 0 ? (value * 100) / total : undefined;
+  const rating = Number(stat.rating.toFixed(2));
+
+  switch (role) {
+    case "Main AWP": return bounds(rate(stat.awpKills, rounds), 0.35, 0.20, "kills com AWP/ronda");
+    case "Support": return bounds(percentage(metrics?.supportRounds, rounds), 25, 17, "% de rondas de suporte");
+    case "Attacker": return bounds(metrics?.tRating, 1.30, 0.90, "Rating T");
+    case "Stathunter": return bounds(rating, 1.30, 1.00, "Rating");
+    case "Entry Fragger": return bounds(rate(stat.openingKills, rounds), 0.15, 0.08, "primeiras kills/ronda");
+    case "Camper": return bounds(rate(stat.deaths, rounds), 0.55, 0.65, "mortes/ronda", true);
+    case "Defender": return bounds(metrics?.ctRating, 1.35, 1.00, "Rating CT");
+    case "HS Machine": return bounds(percentage(metrics?.headshots, stat.kills), 60, 50, "% de headshots");
+    case "Noob": return bounds(rating, 0.85, 1.12, "Rating", true);
+    case "Multi Fragger": return bounds(percentage(stat.multiKills, rounds), 20, 14, "% de rondas com várias kills");
+    case "Eco Friendly": {
+      const kills = metrics?.smgKills !== undefined && metrics?.shotgunKills !== undefined
+        ? metrics.smgKills + metrics.shotgunKills
+        : undefined;
+      return bounds(rate(kills, rounds), 0.07, 0.02, "kills com SMG ou shotgun/ronda");
+    }
+    case "Leader": {
+      if (match.won === null) return missing;
+      if (!match.won) return result("penalty", "Derrota");
+      if (match.bestOf === 1) {
+        const winningRounds = Math.max(match.roundsA, match.roundsB, match.scoreA, match.scoreB);
+        if (winningRounds < 13) return missing;
+        return winningRounds > 13 ? result("minor", "Vitória no prolongamento") : result("major", "Vitória no tempo regulamentar");
+      }
+      if (match.bestOf === 3 || match.bestOf === 5) {
+        if (Math.max(match.scoreA, match.scoreB) !== (match.bestOf + 1) / 2) return missing;
+        return Math.min(match.scoreA, match.scoreB) === 0
+          ? result("major", "Vitória sem perder mapas")
+          : result("minor", "Vitória com mapas perdidos");
+      }
+      return missing;
+    }
+    default: return missing;
+  }
+}
+
+export function evaluateLegacyRoleBonus(role: string, stat: StatLineInput, won: boolean): RoleResult {
   switch (role) {
     case "Main AWP":
       if (stat.awpKills >= 8)
@@ -112,32 +179,6 @@ export function evaluateRoleBonus(
 
     default:
       return { points: 0, tier: "none", reason: "—" };
-  }
-}
-
-export function evaluateBoosterBonus(
-  boosterId: string | null | undefined,
-  stat: StatLineInput,
-  ctx: MatchContextInput,
-  basePts: BasePointsDetail,
-  rolePts: number
-): number {
-  if (!boosterId) return 0;
-  switch (boosterId) {
-    case "DOUBLE_RATING":
-      return basePts.ratingPts > 0 ? Math.round(basePts.ratingPts * 0.5) : 0;
-    case "INSURANCE": {
-      const subtotal = basePts.total + rolePts;
-      return subtotal < 0 ? Math.abs(subtotal) : 0;
-    }
-    case "PISTOL_KING":
-      return ctx.won ? 5 : 0;
-    case "UNDERDOG":
-      return ctx.won && ctx.isUnderdogWin ? 6 : 0;
-    case "KAST_WALL":
-      return stat.kast >= 76 ? 4 : 0;
-    default:
-      return 0;
   }
 }
 

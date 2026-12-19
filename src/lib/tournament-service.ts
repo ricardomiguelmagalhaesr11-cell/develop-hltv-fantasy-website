@@ -2,10 +2,12 @@ import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import {
   DEFAULT_PRICING_CONFIG,
+  fantasyBoosterAssignments,
   fantasyRosterPlayers,
   fantasyRosters,
   leagueMembers,
   matches,
+  matchMapPlayerStats,
   matchPlayerStats,
   players,
   teams,
@@ -13,13 +15,85 @@ import {
   users,
   type PricingConfig,
 } from "@/db/schema";
-import { MAIN_TOURNAMENT_HLTV_ID } from "./constants";
+import { ensureFantasyBoosterSchema } from "@/db/ensure-booster-schema";
+import { FANTASY_BOOSTERS, MAIN_TOURNAMENT_HLTV_ID, usesLegacyFantasyRoles } from "./constants";
+import {
+  buildCitoMatchSyncRows,
+  buildCitoTeamIndex,
+  buildGroupStandings,
+  buildMatchScoreboard,
+  getCitoRomanImperiumResults,
+  type CitoMatchSyncRow,
+  type CitoResults,
+} from "./cito-roman-imperium";
+import { evaluateBoosterForMatch, getDraftTestClosesAt, getFantasyDraftClosesAt, isMatchLocked, type MapStatInput } from "./booster-triggers";
 import { calculateTournamentPrices } from "./pricing";
 import {
   calculateMatchBasePoints,
-  evaluateBoosterBonus,
-  evaluateRoleBonus,
+  evaluateHltvRoleBonus,
+  evaluateLegacyRoleBonus,
 } from "./scoring";
+
+function scoreRole(
+  eventHltvId: number,
+  role: string,
+  stat: typeof matchPlayerStats.$inferSelect,
+  match: typeof matches.$inferSelect,
+  won: boolean
+) {
+  return usesLegacyFantasyRoles(eventHltvId)
+    ? evaluateLegacyRoleBonus(role, stat, won)
+    : evaluateHltvRoleBonus(role, stat, stat.roleMetrics, {
+        ...match,
+        won: match.winnerTeamId || match.scoreA !== match.scoreB ? won : null,
+      });
+}
+
+function mapStatKey(matchId: number, playerId: number) {
+  return `${matchId}:${playerId}`;
+}
+
+function toMapStatInput(row: typeof matchMapPlayerStats.$inferSelect): MapStatInput {
+  return {
+    mapName: row.mapName,
+    roundsPlayed: row.roundsPlayed,
+    kills: row.kills,
+    deaths: row.deaths,
+    assists: row.assists,
+    flashAssists: row.flashAssists,
+    damageAssists: row.damageAssists,
+    headshots: row.headshots,
+    kastRounds: row.kastRounds,
+    clutchesWon: row.clutchesWon,
+    tradeKills: row.tradeKills,
+    tradedDeaths: row.tradedDeaths,
+    savedLostRounds: row.savedLostRounds,
+    knifeKills: row.knifeKills,
+    zeusKills: row.zeusKills,
+    shotgunKills: row.shotgunKills,
+    smgKills: row.smgKills,
+    grenadeKills: row.grenadeKills,
+    quadRounds: row.quadRounds,
+    bestPistolRound: row.bestPistolRound,
+    topOfScoreboard: row.topOfScoreboard,
+    bottomOfScoreboard: row.bottomOfScoreboard,
+    aimBot: row.aimBot,
+  };
+}
+
+function groupMapsByMatchPlayer(
+  rows: Array<typeof matchMapPlayerStats.$inferSelect>
+) {
+  const grouped = new Map<string, MapStatInput[]>();
+  for (const row of rows) {
+    const key = mapStatKey(row.matchId, row.playerId);
+    const list = grouped.get(key) ?? [];
+    list.push(toMapStatInput(row));
+    grouped.set(key, list);
+  }
+  return grouped;
+}
+
 
 export async function getMainTournament() {
   const rows = await db
@@ -115,6 +189,13 @@ export async function recalculateTournamentPrices(
  * 4. fantasy_rosters.totalPoints & lastDelta (including Roles, Captain +25%, and Boosters)
  */
 export async function recalculateStandingsAndScores(tournamentId: number) {
+  await ensureFantasyBoosterSchema();
+  const [event] = await db.select({ hltvId: tournaments.hltvId })
+    .from(tournaments)
+    .where(eq(tournaments.id, tournamentId))
+    .limit(1);
+  if (!event) return;
+
   const allTeams = await db
     .select()
     .from(teams)
@@ -145,6 +226,16 @@ export async function recalculateStandingsAndScores(tournamentId: number) {
           .from(matchPlayerStats)
           .where(inArray(matchPlayerStats.matchId, finishedMatchIds))
       : [];
+
+  const allMapStats =
+    finishedMatchIds.length > 0
+      ? await db
+          .select()
+          .from(matchMapPlayerStats)
+          .where(inArray(matchMapPlayerStats.matchId, finishedMatchIds))
+          .orderBy(asc(matchMapPlayerStats.mapNumber))
+      : [];
+  const mapsByMatchPlayer = groupMapsByMatchPlayer(allMapStats);
 
   const statsByMatch = new Map<number, typeof allStats>();
   for (const s of allStats) {
@@ -274,8 +365,30 @@ export async function recalculateStandingsAndScores(tournamentId: number) {
     rpByRoster.set(rp.rosterId, arr);
   }
 
+  const allAssignments =
+    rosterIds.length > 0
+      ? await db
+          .select()
+          .from(fantasyBoosterAssignments)
+          .where(inArray(fantasyBoosterAssignments.rosterId, rosterIds))
+      : [];
+  const assignmentsByRoster = new Map<number, typeof allAssignments>();
+  for (const assignment of allAssignments) {
+    const arr = assignmentsByRoster.get(assignment.rosterId) ?? [];
+    arr.push(assignment);
+    assignmentsByRoster.set(assignment.rosterId, arr);
+  }
+
   for (const r of rosters) {
     const slots = rpByRoster.get(r.id) ?? [];
+    const rosterAssignments = assignmentsByRoster.get(r.id) ?? [];
+    const assignmentByPlayerMatch = new Map<string, string>();
+    for (const assignment of rosterAssignments) {
+      assignmentByPlayerMatch.set(
+        `${assignment.playerId}:${assignment.matchId}`,
+        assignment.boosterId
+      );
+    }
     let totalPoints = 0;
     let lastDelta = 0;
 
@@ -306,29 +419,16 @@ export async function recalculateStandingsAndScores(tournamentId: number) {
           isSweep,
           isUnderdogWin,
         });
-        const roleRes = evaluateRoleBonus(slot.assignedRole, s, won);
-        const b1 =
-          r.boosterOnePlayerId === slot.playerId
-            ? evaluateBoosterBonus(
-                r.boosterOne,
-                s,
-                { bestOf: m.bestOf, won, isSweep, isUnderdogWin },
-                baseDetail,
-                roleRes.points
-              )
-            : 0;
-        const b2 =
-          r.boosterTwoPlayerId === slot.playerId
-            ? evaluateBoosterBonus(
-                r.boosterTwo,
-                s,
-                { bestOf: m.bestOf, won, isSweep, isUnderdogWin },
-                baseDetail,
-                roleRes.points
-              )
-            : 0;
+        const roleRes = scoreRole(event.hltvId, slot.assignedRole, s, m, won);
+        const boosterId =
+          assignmentByPlayerMatch.get(`${slot.playerId}:${m.id}`) ?? null;
+        const booster = evaluateBoosterForMatch(
+          boosterId,
+          mapsByMatchPlayer.get(mapStatKey(m.id, slot.playerId)) ?? [],
+          { matchFinished: true }
+        );
 
-        let matchTotal = baseDetail.total + roleRes.points + b1 + b2;
+        let matchTotal = baseDetail.total + roleRes.points + booster.points;
         if (isCaptain && matchTotal > 0) {
           matchTotal += Math.round(matchTotal * 0.25);
         }
@@ -424,10 +524,12 @@ export async function getLeaderboardData(
 }
 
 export async function getRosterBreakdown(rosterId: number) {
-  const [roster] = await db
+  await ensureFantasyBoosterSchema();
+  const [row] = await db
     .select({
       id: fantasyRosters.id,
       tournamentId: fantasyRosters.tournamentId,
+      eventHltvId: tournaments.hltvId,
       userId: fantasyRosters.userId,
       username: users.username,
       country: users.country,
@@ -436,19 +538,17 @@ export async function getRosterBreakdown(rosterId: number) {
       totalPoints: fantasyRosters.totalPoints,
       lastDelta: fantasyRosters.lastDelta,
       captainPlayerId: fantasyRosters.captainPlayerId,
-      boosterOne: fantasyRosters.boosterOne,
-      boosterOnePlayerId: fantasyRosters.boosterOnePlayerId,
-      boosterTwo: fantasyRosters.boosterTwo,
-      boosterTwoPlayerId: fantasyRosters.boosterTwoPlayerId,
       isComplete: fantasyRosters.isComplete,
       updatedAt: fantasyRosters.updatedAt,
     })
     .from(fantasyRosters)
     .innerJoin(users, eq(fantasyRosters.userId, users.id))
+    .innerJoin(tournaments, eq(fantasyRosters.tournamentId, tournaments.id))
     .where(eq(fantasyRosters.id, rosterId))
     .limit(1);
 
-  if (!roster) return null;
+  if (!row) return null;
+  const { eventHltvId, ...roster } = row;
 
   const slots = await db
     .select({
@@ -497,6 +597,95 @@ export async function getRosterBreakdown(rosterId: number) {
           .orderBy(asc(matches.id))
       : [];
 
+  const assignmentRows =
+    playerIds.length > 0
+      ? await db
+          .select({
+            id: fantasyBoosterAssignments.id,
+            boosterId: fantasyBoosterAssignments.boosterId,
+            playerId: fantasyBoosterAssignments.playerId,
+            matchId: fantasyBoosterAssignments.matchId,
+            playerTeamId: players.teamId,
+            matchStage: matches.stage,
+            matchStatus: matches.status,
+            matchTeamAId: matches.teamAId,
+            matchTeamBId: matches.teamBId,
+            scheduledAt: matches.scheduledAt,
+          })
+          .from(fantasyBoosterAssignments)
+          .innerJoin(players, eq(fantasyBoosterAssignments.playerId, players.id))
+          .innerJoin(matches, eq(fantasyBoosterAssignments.matchId, matches.id))
+          .where(
+            and(
+              eq(fantasyBoosterAssignments.rosterId, roster.id),
+              inArray(fantasyBoosterAssignments.playerId, playerIds)
+            )
+          )
+          .orderBy(asc(fantasyBoosterAssignments.id))
+      : [];
+
+  const assignmentMatchIds = [...new Set(assignmentRows.map((a) => a.matchId))];
+  const mapRows =
+    assignmentMatchIds.length > 0 && playerIds.length > 0
+      ? await db
+          .select()
+          .from(matchMapPlayerStats)
+          .where(
+            and(
+              inArray(matchMapPlayerStats.matchId, assignmentMatchIds),
+              inArray(matchMapPlayerStats.playerId, playerIds)
+            )
+          )
+          .orderBy(asc(matchMapPlayerStats.mapNumber))
+      : [];
+  const mapsByMatchPlayer = groupMapsByMatchPlayer(mapRows);
+  const boosterById = new Map(FANTASY_BOOSTERS.map((b) => [b.id, b]));
+  const assignmentByPlayerMatch = new Map<string, string>();
+  for (const assignment of assignmentRows) {
+    assignmentByPlayerMatch.set(
+      `${assignment.playerId}:${assignment.matchId}`,
+      assignment.boosterId
+    );
+  }
+
+  const now = Date.now();
+  const boosterAssignments = assignmentRows.map((assignment) => {
+    const maps =
+      mapsByMatchPlayer.get(mapStatKey(assignment.matchId, assignment.playerId)) ?? [];
+    const finished = assignment.matchStatus === "finished";
+    const evaluation = finished
+      ? evaluateBoosterForMatch(assignment.boosterId, maps, { matchFinished: true })
+      : { points: 0, triggered: false, triggerMaps: [] };
+    let status: "pending" | "in_progress" | "triggered" | "failed" = "pending";
+    if (finished) status = evaluation.triggered ? "triggered" : "failed";
+    else if (assignment.matchStatus === "live") status = "in_progress";
+
+    const opponentId =
+      assignment.matchTeamAId === assignment.playerTeamId
+        ? assignment.matchTeamBId
+        : assignment.matchTeamAId;
+
+    return {
+      id: assignment.id,
+      boosterId: assignment.boosterId,
+      playerId: assignment.playerId,
+      matchId: assignment.matchId,
+      playerNickname:
+        slots.find((slot) => slot.playerId === assignment.playerId)?.nickname ?? "Jogador",
+      matchStage: assignment.matchStage,
+      matchStatus: assignment.matchStatus,
+      opponentCode: opponentId ? teamById.get(opponentId)?.code ?? "TBD" : "TBD",
+      scheduledAt: assignment.scheduledAt,
+      status,
+      points: evaluation.points,
+      triggerMaps: evaluation.triggerMaps,
+      locked: isMatchLocked(
+        { status: assignment.matchStatus, scheduledAt: assignment.scheduledAt },
+        now
+      ),
+    };
+  });
+
   const detailedSlots = slots.map((slot) => {
     const pStats = statRows.filter((r) => r.stat.playerId === slot.playerId);
     const isCaptain = roster.captainPlayerId === slot.playerId;
@@ -521,29 +710,19 @@ export async function getRosterBreakdown(rosterId: number) {
         isSweep,
         isUnderdogWin,
       });
-      const role = evaluateRoleBonus(slot.assignedRole, stat, won);
-      const b1 =
-        roster.boosterOnePlayerId === slot.playerId
-          ? evaluateBoosterBonus(
-              roster.boosterOne,
-              stat,
-              { bestOf: match.bestOf, won, isSweep, isUnderdogWin },
-              base,
-              role.points
-            )
-          : 0;
-      const b2 =
-        roster.boosterTwoPlayerId === slot.playerId
-          ? evaluateBoosterBonus(
-              roster.boosterTwo,
-              stat,
-              { bestOf: match.bestOf, won, isSweep, isUnderdogWin },
-              base,
-              role.points
-            )
-          : 0;
+      const role = scoreRole(eventHltvId, slot.assignedRole, stat, match, won);
+      const boosterId =
+        assignmentByPlayerMatch.get(`${slot.playerId}:${match.id}`) ?? null;
+      const boosterEvaluation = boosterId
+        ? evaluateBoosterForMatch(
+            boosterId,
+            mapsByMatchPlayer.get(mapStatKey(match.id, slot.playerId)) ?? [],
+            { matchFinished: true }
+          )
+        : { points: 0, triggered: false, triggerMaps: [] };
+      const boosterDef = boosterId ? boosterById.get(boosterId) : null;
 
-      const preCap = base.total + role.points + b1 + b2;
+      const preCap = base.total + role.points + boosterEvaluation.points;
       const captainBonus = isCaptain && preCap > 0 ? Math.round(preCap * 0.25) : 0;
       const finalPts = preCap + captainBonus;
       subtotal += finalPts;
@@ -567,7 +746,11 @@ export async function getRosterBreakdown(rosterId: number) {
         rolePts: role.points,
         roleTier: role.tier,
         roleReason: role.reason,
-        boosterPts: b1 + b2,
+        boosterId,
+        boosterLabel: boosterId ? boosterDef?.label ?? boosterId : null,
+        boosterTriggered: boosterId ? boosterEvaluation.triggered : null,
+        boosterTriggerMaps: boosterEvaluation.triggerMaps,
+        boosterPts: boosterEvaluation.points,
         captainBonus,
         finalPts,
       };
@@ -583,8 +766,159 @@ export async function getRosterBreakdown(rosterId: number) {
 
   return {
     ...roster,
+    boosterAssignments,
     slots: detailedSlots,
   };
+}
+
+function resolveDraftCutoff(
+  tournament: typeof tournaments.$inferSelect,
+  localMatches: ReadonlyArray<{ status: string; scheduledAt: string }>,
+  results: Awaited<ReturnType<typeof getCitoRomanImperiumResults>>
+) {
+  const feedMatches = results.state === "ready"
+    ? results.matches.map(({ status, startsAt }) => ({ status, scheduledAt: startsAt }))
+    : [];
+  return getFantasyDraftClosesAt(tournament, [...localMatches, ...feedMatches]);
+}
+
+export async function loadDraftCutoff(tournament: typeof tournaments.$inferSelect) {
+  const testClosesAt = getDraftTestClosesAt(tournament, process.env.FANTASY_DRAFT_TEST_WINDOW);
+  if (testClosesAt !== null) return testClosesAt;
+
+  const withoutFixtures = getFantasyDraftClosesAt(tournament, []);
+  if (withoutFixtures === 0) return 0;
+
+  const [localMatches, results] = await Promise.all([
+    db.select({ status: matches.status, scheduledAt: matches.scheduledAt })
+      .from(matches)
+      .where(eq(matches.tournamentId, tournament.id)),
+    getCitoRomanImperiumResults(tournament.hltvId),
+  ]);
+  return resolveDraftCutoff(tournament, localMatches, results);
+}
+
+type LocalMatch = typeof matches.$inferSelect;
+
+function matchSyncFieldsDiffer(local: LocalMatch, row: CitoMatchSyncRow): boolean {
+  return (
+    local.stage !== row.stage ||
+    local.bestOf !== row.bestOf ||
+    local.mapName !== row.mapName ||
+    local.teamAId !== row.teamAId ||
+    local.teamBId !== row.teamBId ||
+    local.teamALabel !== row.teamALabel ||
+    local.teamBLabel !== row.teamBLabel ||
+    local.scoreA !== row.scoreA ||
+    local.scoreB !== row.scoreB ||
+    local.roundsA !== row.roundsA ||
+    local.roundsB !== row.roundsB ||
+    local.winnerTeamId !== row.winnerTeamId ||
+    local.status !== row.status ||
+    local.scheduledAt !== row.scheduledAt
+  );
+}
+
+function errorHasDatabaseCode(error: unknown, code: string): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current && typeof current === "object"; depth += 1) {
+    const candidate = current as { code?: unknown; cause?: unknown };
+    if (candidate.code === code) return true;
+    current = candidate.cause;
+  }
+  return false;
+}
+
+async function syncCitoDataToDatabase(
+  tournament: typeof tournaments.$inferSelect,
+  allTeams: Array<typeof teams.$inferSelect>,
+  results: CitoResults
+): Promise<void> {
+  if (results.state !== "ready" || results.eventHltvId !== tournament.hltvId) return;
+  try {
+    await ensureFantasyBoosterSchema();
+    const teamIndex = buildCitoTeamIndex(allTeams);
+    const feedRows = buildCitoMatchSyncRows(results, teamIndex);
+    if (feedRows.length === 0) return;
+
+    const localMatches = await db
+      .select()
+      .from(matches)
+      .where(eq(matches.tournamentId, tournament.id));
+    const byHltvId = new Map<number, LocalMatch>();
+    for (const match of localMatches) {
+      if (match.hltvMatchId !== null && !byHltvId.has(match.hltvMatchId)) {
+        byHltvId.set(match.hltvMatchId, match);
+      }
+    }
+
+    for (const row of feedRows) {
+      const existing = byHltvId.get(row.hltvMatchId);
+      if (!existing) {
+        try {
+          const [inserted] = await db
+            .insert(matches)
+            .values({ tournamentId: tournament.id, ...row })
+            .returning();
+          if (inserted) byHltvId.set(row.hltvMatchId, inserted);
+        } catch (error) {
+          if (!errorHasDatabaseCode(error, "23505")) throw error;
+        }
+        continue;
+      }
+      if (!matchSyncFieldsDiffer(existing, row)) continue;
+      await db.update(matches).set(row).where(eq(matches.id, existing.id));
+      byHltvId.set(row.hltvMatchId, { ...existing, ...row });
+    }
+
+    const feedIds = new Set(feedRows.map((row) => row.hltvMatchId));
+    const staleMatches = localMatches.filter((match) => match.hltvMatchId === null || !feedIds.has(match.hltvMatchId));
+    if (staleMatches.length > 0) {
+      const staleIds = staleMatches.map((match) => match.id as number);
+      const [statRows, mapRows, boosterRows] = await Promise.all([
+        db.select({ matchId: matchPlayerStats.matchId }).from(matchPlayerStats).where(inArray(matchPlayerStats.matchId, staleIds)),
+        db.select({ matchId: matchMapPlayerStats.matchId }).from(matchMapPlayerStats).where(inArray(matchMapPlayerStats.matchId, staleIds)),
+        db.select({ matchId: fantasyBoosterAssignments.matchId }).from(fantasyBoosterAssignments).where(inArray(fantasyBoosterAssignments.matchId, staleIds)),
+      ]);
+      const referencedMatchIds = new Set([
+        ...statRows.map((row) => row.matchId),
+        ...mapRows.map((row) => row.matchId),
+        ...boosterRows.map((row) => row.matchId),
+      ]);
+      for (const match of staleMatches) {
+        if (!referencedMatchIds.has(match.id)) {
+          await db.delete(matches).where(eq(matches.id, match.id));
+        }
+      }
+    }
+
+    const scoreboard = buildMatchScoreboard(tournament, [], results);
+    const standings = buildGroupStandings(allTeams, scoreboard);
+    if (!standings) return;
+    for (const standing of standings) {
+      const team = allTeams.find((candidate) => candidate.id === standing.teamId);
+      if (!team) continue;
+      if (
+        team.wins === standing.wins &&
+        team.losses === standing.losses &&
+        team.roundDiff === standing.roundDiff &&
+        team.points === standing.points
+      ) {
+        continue;
+      }
+      await db
+        .update(teams)
+        .set({
+          wins: standing.wins,
+          losses: standing.losses,
+          roundDiff: standing.roundDiff,
+          points: standing.points,
+        })
+        .where(eq(teams.id, standing.teamId));
+    }
+  } catch (error) {
+    console.error("Cito sync failed:", error);
+  }
 }
 
 export async function getFullTournamentPayload() {
@@ -650,6 +984,13 @@ export async function getFullTournamentPayload() {
     };
   });
 
+  const [leaderboard, citoResults] = await Promise.all([
+    getLeaderboardData(tournament.id),
+    getCitoRomanImperiumResults(tournament.hltvId),
+  ]);
+
+  await syncCitoDataToDatabase(tournament, allTeams, citoResults);
+
   const allMatches = await db
     .select()
     .from(matches)
@@ -686,12 +1027,45 @@ export async function getFullTournamentPayload() {
     };
   });
 
-  const leaderboard = await getLeaderboardData(tournament.id);
+  const scoreboard = buildMatchScoreboard(tournament, enrichedMatches, citoResults);
+  const groupStandings = buildGroupStandings(allTeams, scoreboard);
+  let teamsPayload = allTeams;
+  if (groupStandings && groupStandings.length > 0) {
+    const standingByTeamId = new Map(groupStandings.map((row) => [row.teamId, row]));
+    const orderByTeamId = new Map(groupStandings.map((row, index) => [row.teamId, index]));
+    teamsPayload = allTeams
+      .map((team) => {
+        const standing = standingByTeamId.get(team.id);
+        return standing
+          ? {
+              ...team,
+              wins: standing.wins,
+              losses: standing.losses,
+              roundDiff: standing.roundDiff,
+              points: standing.points,
+            }
+          : team;
+      })
+      .sort((a, b) => {
+        const orderA = orderByTeamId.get(a.id);
+        const orderB = orderByTeamId.get(b.id);
+        if (orderA !== undefined && orderB !== undefined) return orderA - orderB;
+        if (orderA !== undefined) return -1;
+        if (orderB !== undefined) return 1;
+        return 0;
+      });
+  }
 
+  const now = Date.now();
+  const draftTestClosesAt = getDraftTestClosesAt(tournament, process.env.FANTASY_DRAFT_TEST_WINDOW, now);
+  const draftClosesAt = draftTestClosesAt ?? resolveDraftCutoff(tournament, allMatches, citoResults);
   return {
     tournament,
+    draftClosesAt,
+    draftTestClosesAt,
+    draftClosed: draftClosesAt !== null && draftClosesAt <= now,
     participantCount: allRosters.length,
-    teams: allTeams,
+    teams: teamsPayload,
     players: enrichedPlayers,
     matches: enrichedMatches,
     leaderboard,

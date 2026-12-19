@@ -43,7 +43,22 @@ export async function GET(
     const teamById = new Map(allTeams.map((t) => [t.id, t]));
 
     const historyRows = await db
-      .select({ stat: matchPlayerStats, match: matches })
+      .select({
+        stat: {
+          teamId: matchPlayerStats.teamId,
+          kills: matchPlayerStats.kills,
+          deaths: matchPlayerStats.deaths,
+          assists: matchPlayerStats.assists,
+          adr: matchPlayerStats.adr,
+          kast: matchPlayerStats.kast,
+          rating: matchPlayerStats.rating,
+          openingKills: matchPlayerStats.openingKills,
+          awpKills: matchPlayerStats.awpKills,
+          clutches: matchPlayerStats.clutches,
+          baseFantasyPoints: matchPlayerStats.baseFantasyPoints,
+        },
+        match: matches,
+      })
       .from(matchPlayerStats)
       .innerJoin(matches, eq(matchPlayerStats.matchId, matches.id))
       .where(
