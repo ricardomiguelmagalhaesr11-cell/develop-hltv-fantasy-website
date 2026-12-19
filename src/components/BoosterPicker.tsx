@@ -191,7 +191,7 @@ function BoosterPowerView({
             ))}
           </ol>
           <p className="mt-2 text-[10px] text-[#8ba1b1]">
-            Percentagem de jogos (máx. 10) em que o objetivo foi cumprido, com box score Cito.
+            Percentagem de jogos (máx. 10) em que o objetivo foi cumprido, com dados disponíveis.
           </p>
         </>
       )}

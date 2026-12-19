@@ -40,22 +40,54 @@ export interface PowerPlayerIdentity {
 }
 
 export function buildBoosterRates(
-  history: readonly PlayerMatchHistory[]
+  history: readonly PlayerMatchHistory[],
 ): Record<string, BoosterRateDTO> {
   const rates: Record<string, BoosterRateDTO> = {};
-  const evaluable = history.filter((entry) => entry.maps.length > 0);
+  const fallback = (entry: PlayerMatchHistory, id: string) => {
+    const { match, stat } = entry;
+    if (id === "HELLCASE") return true;
+    if (match.bestOf !== 1) return null;
+    const rounds = match.roundsA + match.roundsB;
+    switch (id) {
+      case "CLUTCH":
+        return stat.clutches > 0;
+      case "FLASH":
+        return stat.flashAssists >= 4;
+      case "CARRY":
+        return stat.kills >= 20;
+      case "MISTER_CONSISTENT":
+        return stat.kast >= 85;
+      case "CANNON_FODDER":
+        return rounds > 0 ? rounds - stat.deaths <= 5 : null;
+      default:
+        return null;
+    }
+  };
   for (const booster of FANTASY_BOOSTERS) {
-    const supported = boosterSupportsCitoStats(booster.id);
+    const fromMap = boosterSupportsCitoStats(booster.id);
+    const evaluable = history.filter(
+      (entry) =>
+        (fromMap && entry.maps.length > 0) ||
+        fallback(entry, booster.id) !== null,
+    );
+    const supported = fromMap || evaluable.length > 0;
     const triggered = supported
-      ? evaluable.filter((entry) => entry.maps.some((map) => evaluateBoosterOnMap(booster.id, map))).length
+      ? evaluable.filter((entry) =>
+          fromMap && entry.maps.length
+            ? entry.maps.some((map) => evaluateBoosterOnMap(booster.id, map))
+            : fallback(entry, booster.id),
+        ).length
       : 0;
     rates[booster.id] = {
       supported,
-      sample: evaluable.length,
+      sample: supported
+        ? evaluable.length
+        : history.filter((entry) => entry.maps.length > 0).length,
       triggered,
-      pct: supported && evaluable.length > 0
-        ? Math.round((triggered / evaluable.length) * 100)
-        : null,
+      pct:
+        supported && evaluable.length > 0
+          ? Math.round((triggered / evaluable.length) * 100)
+          : null,
     };
   }
   return rates;
@@ -86,20 +118,30 @@ function teamWon(match: MatchDTO, teamId: number): boolean {
 
 export function buildRoleResults(
   stat: MatchStatLineDTO,
-  match: MatchDTO
+  match: MatchDTO,
 ): Record<string, RoleScoreDTO> {
   const input = toStatLineInput(stat);
   const won = teamWon(match, stat.teamId);
   const results: Record<string, RoleScoreDTO> = {};
   for (const role of FANTASY_ROLES) {
-    const result = evaluateHltvRoleBonus(role.id, input, stat.roleMetrics, {
-      won,
-      bestOf: match.bestOf,
-      scoreA: match.scoreA,
-      scoreB: match.scoreB,
-      roundsA: match.roundsA,
-      roundsB: match.roundsB,
-    });
+    const result = evaluateHltvRoleBonus(
+      role.id,
+      input,
+      {
+        ...stat.roleMetrics,
+        roundsPlayed:
+          stat.roleMetrics?.roundsPlayed ||
+          (match.bestOf === 1 ? match.roundsA + match.roundsB : 0),
+      },
+      {
+        won,
+        bestOf: match.bestOf,
+        scoreA: match.scoreA,
+        scoreB: match.scoreB,
+        roundsA: match.roundsA,
+        roundsB: match.roundsB,
+      },
+    );
     results[role.id] = {
       points: result.points,
       tier: result.tier,
@@ -110,28 +152,44 @@ export function buildRoleResults(
 }
 
 export function buildRoleRates(
-  history: readonly PlayerMatchHistory[]
+  history: readonly PlayerMatchHistory[],
 ): Record<string, RoleRateDTO> {
   const counts = new Map(
-    FANTASY_ROLES.map((role) => [role.id, { major: 0, minor: 0, penalty: 0, none: 0 }])
+    FANTASY_ROLES.map((role) => [
+      role.id,
+      { major: 0, minor: 0, penalty: 0, none: 0 },
+    ]),
   );
   for (const entry of history) {
     const results = buildRoleResults(entry.stat, entry.match);
     for (const role of FANTASY_ROLES) {
       const result = results[role.id];
       const count = counts.get(role.id);
-      if (!result || !count || result.reason === "Sem dados para avaliar a role") continue;
+      if (
+        !result ||
+        !count ||
+        result.reason === "Sem dados para avaliar a role"
+      )
+        continue;
       count[result.tier] += 1;
     }
   }
   const rates: Record<string, RoleRateDTO> = {};
   for (const role of FANTASY_ROLES) {
-    const count = counts.get(role.id) ?? { major: 0, minor: 0, penalty: 0, none: 0 };
+    const count = counts.get(role.id) ?? {
+      major: 0,
+      minor: 0,
+      penalty: 0,
+      none: 0,
+    };
     const sample = count.major + count.minor + count.penalty + count.none;
     rates[role.id] = {
       ...count,
       sample,
-      successPct: sample > 0 ? Math.round(((count.major + count.minor) / sample) * 100) : null,
+      successPct:
+        sample > 0
+          ? Math.round(((count.major + count.minor) / sample) * 100)
+          : null,
     };
   }
   return rates;
@@ -139,7 +197,7 @@ export function buildRoleRates(
 
 export function buildPowerPlayers(
   identities: readonly PowerPlayerIdentity[],
-  historyByPlayer: ReadonlyMap<number, PlayerMatchHistory[]>
+  historyByPlayer: ReadonlyMap<number, PlayerMatchHistory[]>,
 ): MatchPowerPlayerDTO[] {
   return identities.map((identity) => {
     const history = historyByPlayer.get(identity.playerId) ?? [];
@@ -188,13 +246,19 @@ function text(value: unknown, maxLength: number): string | null {
 }
 
 function count(value: unknown, max: number): number | null {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= max
+  return typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    value <= max
     ? value
     : null;
 }
 
 function decimal(value: unknown, max: number): number | null {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= max
+  return typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= max
     ? value
     : null;
 }
@@ -218,8 +282,11 @@ export function parseCitoMapsPayload(value: unknown): CitoParsedMap[] {
     const team1Score = count(map?.team1Score, 127);
     const team2Score = count(map?.team2Score, 127);
     const durationRounds = count(map?.durationRounds, 127);
-    const roundsPlayed = durationRounds
-      ?? (team1Score !== null && team2Score !== null ? team1Score + team2Score : 0);
+    const roundsPlayed =
+      durationRounds ??
+      (team1Score !== null && team2Score !== null
+        ? team1Score + team2Score
+        : 0);
     if (roundsPlayed <= 0) continue;
 
     const rawStats = Array.isArray(map?.playerStats) ? map.playerStats : [];
@@ -233,8 +300,9 @@ export function parseCitoMapsPayload(value: unknown): CitoParsedMap[] {
       seenPlayers.add(playerName);
 
       const kills = count(stat?.kills, 127) ?? 0;
-      const headshots = count(stat?.headshots, 127)
-        ?? Math.round(kills * (normalizeKast(stat?.headshotPercent) ?? 0));
+      const headshots =
+        count(stat?.headshots, 127) ??
+        Math.round(kills * (normalizeKast(stat?.headshotPercent) ?? 0));
       players.push({
         playerName,
         teamName,
@@ -263,7 +331,7 @@ export function resolveCitoPlayer(
   playerName: string,
   teamName: string,
   teams: readonly TeamDTO[],
-  players: ReadonlyArray<{ id: number; teamId: number; nickname: string }>
+  players: ReadonlyArray<{ id: number; teamId: number; nickname: string }>,
 ): { playerId: number; teamId: number } | null {
   const normalizedTeam = normalizeKey(teamName);
   const team = teams.find((candidate) => {
@@ -274,7 +342,7 @@ export function resolveCitoPlayer(
   const candidates = players.filter(
     (candidate) =>
       normalizeKey(candidate.nickname) === normalizedPlayer &&
-      (!team || candidate.teamId === team.id)
+      (!team || candidate.teamId === team.id),
   );
   return candidates.length === 1
     ? { playerId: candidates[0].id, teamId: candidates[0].teamId }
@@ -289,4 +357,3 @@ function normalizeKey(value: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "");
 }
-

@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
+import "@fontsource-variable/inter/index.css";
+import "@fontsource/barlow-condensed/700.css";
+import "flag-icons/css/flag-icons.min.css";
+import "../components/power.css";
 
 export const metadata: Metadata = {
   title: "ImperiumTV Fantasy — Roman Imperium Cup X",

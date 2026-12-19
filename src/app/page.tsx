@@ -1,38 +1,69 @@
-import React from "react";
-import { EventHubClient } from "@/components/EventHubClient";
-import { getCurrentUser } from "@/lib/auth";
-import { MAIN_TOURNAMENT_HLTV_ID } from "@/lib/constants";
+import { inArray } from "drizzle-orm";
+import { db } from "@/db";
+import { matchMapPlayerStats, matchPlayerStats } from "@/db/schema";
 import { getFullTournamentPayload } from "@/lib/tournament-service";
+import { getCurrentUser } from "@/lib/auth";
+import { PowerView } from "@/components/PowerView";
+import { parseMatchStart } from "@/lib/booster-triggers";
+import Event from "./events/9481/roman-imperium-cup-x/page";
 
 export const dynamic = "force-dynamic";
-
-export default async function HomePage({ searchParams }: { searchParams: Promise<{ tab?: string | string[] }> }) {
-  const [payload, user, query] = await Promise.all([
+export default async function Home(props: {
+  searchParams: Promise<{ tab?: string | string[] }>;
+}) {
+  if ((await props.searchParams).tab) return Event(props);
+  const [data, user] = await Promise.all([
     getFullTournamentPayload(),
     getCurrentUser(),
-    searchParams,
   ]);
-
-  if (!payload) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[#1b1f23] p-6 text-center text-sm text-[#d5d9dc]">
-        <div className="hltv-box max-w-md p-6">
-          <h1 className="text-base font-extrabold text-white">
-            Base de dados por inicializar
-          </h1>
-          <p className="mt-2 text-xs text-[#929a9e]">
-            Execute o seed da Roman Imperium Cup X para carregar as 13 equipas e 65 jogadores.
-          </p>
-        </div>
-      </div>
+  if (!data) return Event(props);
+  const games = data.matches
+    .filter((m) => m.status === "finished")
+    .sort(
+      (a, b) =>
+        parseMatchStart(b.scheduledAt) - parseMatchStart(a.scheduledAt) ||
+        b.id - a.id,
     );
-  }
-
+  const ids = games.map((m) => m.id);
+  const [stats, maps] = ids.length
+    ? await Promise.all([
+        db
+          .select()
+          .from(matchPlayerStats)
+          .where(inArray(matchPlayerStats.matchId, ids)),
+        db
+          .select()
+          .from(matchMapPlayerStats)
+          .where(inArray(matchMapPlayerStats.matchId, ids))
+          .orderBy(matchMapPlayerStats.mapNumber),
+      ])
+    : [[], []];
+  const players = data.players
+    .filter((p) => !p.isTba)
+    .map((player) => {
+      const identity = { nickname: player.nickname, teamCode: player.teamCode };
+      const history = games.flatMap((match) => {
+        const row = stats.find(
+          (s) => s.matchId === match.id && s.playerId === player.id,
+        );
+        if (!row) return [];
+        return [
+          {
+            match,
+            stat: { ...row, ...identity },
+            maps: maps
+              .filter((m) => m.matchId === match.id && m.playerId === player.id)
+              .map((m) => ({ ...m, ...identity })),
+          },
+        ];
+      });
+      return { ...player, history };
+    });
   return (
-    <EventHubClient
-      initialData={JSON.parse(JSON.stringify(payload))}
+    <PowerView
+      players={players}
       initialUser={user}
-      initialTab={query.tab === "transmissao" && payload.tournament.hltvId === MAIN_TOURNAMENT_HLTV_ID ? "broadcast" : undefined}
+      title={data.tournament.name}
     />
   );
 }

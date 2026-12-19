@@ -9,7 +9,9 @@ import {
 } from "./match-stats";
 import type { MatchDTO, MatchMapStatLineDTO, MatchStatLineDTO } from "./types";
 
-function map(overrides: Partial<MatchMapStatLineDTO> = {}): MatchMapStatLineDTO {
+function map(
+  overrides: Partial<MatchMapStatLineDTO> = {},
+): MatchMapStatLineDTO {
   return {
     id: 1,
     matchId: 10,
@@ -100,8 +102,16 @@ test("Cito maps parser keeps valid player lines and derives rounds without inven
       team2Score: 13,
       playerStats: [
         {
-          playerName: "Beta", teamName: "Team B", kills: 17, deaths: 14, assists: 3,
-          adr: 75.5, kast: 0.7, rating: 1.05, firstKills: 2, firstDeaths: 3,
+          playerName: "Beta",
+          teamName: "Team B",
+          kills: 17,
+          deaths: 14,
+          assists: 3,
+          adr: 75.5,
+          kast: 0.7,
+          rating: 1.05,
+          firstKills: 2,
+          firstDeaths: 3,
         },
       ],
     },
@@ -111,25 +121,46 @@ test("Cito maps parser keeps valid player lines and derives rounds without inven
       durationRounds: 20,
       playerStats: [
         {
-          playerName: "Alpha", teamName: "Team A", kills: 20, deaths: 10, assists: 4,
-          headshots: 11, adr: 90.5, kast: 80, rating: 1.4, firstKills: 3, firstDeaths: 2,
+          playerName: "Alpha",
+          teamName: "Team A",
+          kills: 20,
+          deaths: 10,
+          assists: 4,
+          headshots: 11,
+          adr: 90.5,
+          kast: 80,
+          rating: 1.4,
+          firstKills: 3,
+          firstDeaths: 2,
         },
         {
-          playerName: "Gamma", teamName: "Team A", kills: 12, headshotPercent: 0.5,
+          playerName: "Gamma",
+          teamName: "Team A",
+          kills: 12,
+          headshotPercent: 0.5,
         },
         { playerName: "Alpha", teamName: "Team A", kills: 99 },
         { playerName: "", teamName: "Team A", kills: 9 },
       ],
     },
     { mapNumber: 1, mapName: "Duplicate", playerStats: [] },
-    { mapNumber: 3, mapName: "Empty", team1Score: 0, team2Score: 0, playerStats: [] },
+    {
+      mapNumber: 3,
+      mapName: "Empty",
+      team1Score: 0,
+      team2Score: 0,
+      playerStats: [],
+    },
   ]);
 
   assert.equal(parsed.length, 2);
-  assert.deepEqual(parsed.map((entry) => [entry.mapNumber, entry.mapName, entry.roundsPlayed]), [
-    [1, "Mirage", 20],
-    [2, "Nuke", 23],
-  ]);
+  assert.deepEqual(
+    parsed.map((entry) => [entry.mapNumber, entry.mapName, entry.roundsPlayed]),
+    [
+      [1, "Mirage", 20],
+      [2, "Nuke", 23],
+    ],
+  );
   assert.equal(parsed[0].players.length, 2);
   assert.equal(parsed[0].players[0].kast, 0.8);
   assert.equal(parsed[0].players[1].headshots, 6);
@@ -140,14 +171,43 @@ test("Cito maps parser keeps valid player lines and derives rounds without inven
 test("booster rates use only metrics supported by Cito and expose the sample size", () => {
   const history = [
     { match, stat: stat(), maps: [map()] },
-    { match: { ...match, id: 11 }, stat: stat(), maps: [map({ id: 2, mapNumber: 2, kills: 10, topOfScoreboard: false })] },
+    {
+      match: { ...match, id: 11 },
+      stat: stat(),
+      maps: [map({ id: 2, mapNumber: 2, kills: 10, topOfScoreboard: false })],
+    },
   ];
   const rates = buildBoosterRates(history);
-  assert.deepEqual(rates.TOP_OF_SCOREBOARD, { supported: true, sample: 2, triggered: 1, pct: 50 });
-  assert.deepEqual(rates.CARRY, { supported: true, sample: 2, triggered: 1, pct: 50 });
-  assert.deepEqual(rates.HELLCASE, { supported: true, sample: 2, triggered: 2, pct: 100 });
-  assert.deepEqual(rates.AVENGER, { supported: false, sample: 2, triggered: 0, pct: null });
-  assert.deepEqual(buildBoosterRates([]).TOP_OF_SCOREBOARD, { supported: true, sample: 0, triggered: 0, pct: null });
+  assert.deepEqual(rates.TOP_OF_SCOREBOARD, {
+    supported: true,
+    sample: 2,
+    triggered: 1,
+    pct: 50,
+  });
+  assert.deepEqual(rates.CARRY, {
+    supported: true,
+    sample: 2,
+    triggered: 1,
+    pct: 50,
+  });
+  assert.deepEqual(rates.HELLCASE, {
+    supported: true,
+    sample: 2,
+    triggered: 2,
+    pct: 100,
+  });
+  assert.deepEqual(rates.AVENGER, {
+    supported: false,
+    sample: 2,
+    triggered: 0,
+    pct: null,
+  });
+  assert.deepEqual(buildBoosterRates([]).TOP_OF_SCOREBOARD, {
+    supported: true,
+    sample: 0,
+    triggered: 0,
+    pct: null,
+  });
 });
 
 test("role rates aggregate success and failure across the last matches", () => {
@@ -165,19 +225,24 @@ test("role rates aggregate success and failure across the last matches", () => {
 
 test("role results use the real stat fields and label missing metrics honestly", () => {
   const results = buildRoleResults(stat(), match);
-  assert.deepEqual(results.Stathunter, { points: 5, tier: "major", reason: "1.40 Rating" });
+  assert.deepEqual(results.Stathunter, {
+    points: 5,
+    tier: "major",
+    reason: "1.40 Rating",
+  });
   assert.equal(results["HS Machine"].points, 5);
   assert.equal(results.Leader.points, 5);
   assert.deepEqual(
-    buildRoleResults(stat({ roleMetrics: { roundsPlayed: 24 } }), match).Defender,
-    { points: 0, tier: "none", reason: "Sem dados para avaliar a role" }
+    buildRoleResults(stat({ roleMetrics: { roundsPlayed: 24 } }), match)
+      .Defender,
+    { points: 0, tier: "none", reason: "Sem dados para avaliar a role" },
   );
 });
 
 test("power players combine historical booster and role rates", () => {
   const power = buildPowerPlayers(
     [{ playerId: 1, nickname: "Alpha", teamId: 1, teamCode: "AAA" }],
-    new Map([[1, [{ match, stat: stat(), maps: [map()] }]]])
+    new Map([[1, [{ match, stat: stat(), maps: [map()] }]]]),
   );
   assert.equal(power.length, 1);
   assert.equal(power[0].nickname, "Alpha");
@@ -185,4 +250,18 @@ test("power players combine historical booster and role rates", () => {
   assert.equal(power[0].roleRates.Stathunter.successPct, 100);
 });
 
-
+test("Single map history uses known rounds and does not infer missing headshots", () => {
+  const entry = { match, stat: stat({ roleMetrics: null }), maps: [] };
+  const roles = buildRoleRates([entry]);
+  assert.equal(roles["Main AWP"].minor, 1);
+  assert.equal(roles["HS Machine"].sample, 0);
+  const rates = buildBoosterRates([entry]);
+  assert.equal(rates.CLUTCH.pct, 100);
+  assert.equal(rates.CARRY.pct, 100);
+  assert.equal(rates.FLASH.pct, 0);
+  assert.equal(rates.AIM_BOT.pct, null);
+  assert.equal(
+    buildBoosterRates([{ ...entry, match: { ...match, bestOf: 3 } }]).CARRY.pct,
+    null,
+  );
+});

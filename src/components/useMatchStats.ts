@@ -26,6 +26,7 @@ export function useMatchStats(matchId: number | null | undefined) {
       });
     return () => {
       cancelled = true;
+      requested.current.delete(matchId);
     };
   }, [matchId]);
 
