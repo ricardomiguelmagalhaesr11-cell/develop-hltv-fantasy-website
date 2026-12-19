@@ -8,6 +8,7 @@ import {
   Trophy,
   Crosshair,
   ShieldCheck,
+  Target,
   Search,
   ChevronDown,
   ChevronRight,
@@ -24,12 +25,13 @@ import {
 import type { PlayerDTO, UserDTO } from "@/lib/types";
 import { getPlayerPhoto, TEAM_LOGOS } from "@/lib/player-images";
 import {
+  analysisRoles,
+  buildRoleResults,
   buildRoleRates,
   buildBoosterRates,
   type PlayerMatchHistory,
 } from "@/lib/match-stats";
 import {
-  FANTASY_ROLES,
   FANTASY_BOOSTERS,
   formatPriceShort,
   getCountryName,
@@ -112,7 +114,18 @@ const sum =
       | "flashAssists",
   ) =>
   (p: Player) =>
-    p.history.length ? p.history.reduce((n, h) => n + h.stat[field], 0) : null;
+    p.history.length &&
+    !p.history.some((h) =>
+      h.stat.roleMetrics?.unavailable?.includes(
+        field === "clutches"
+          ? "clutchesWon"
+          : field === "openingKills"
+            ? "firstKills"
+            : field,
+      ),
+    )
+      ? p.history.reduce((n, h) => n + h.stat[field], 0)
+      : null;
 const combat: Metric[] = [
   { label: "Jogos", value: (p) => p.history.length },
   { label: "Kills", value: sum("kills") },
@@ -124,12 +137,61 @@ const combat: Metric[] = [
   { label: "Multi", value: sum("multiKills") },
   { label: "Clutches", value: sum("clutches") },
 ];
+function duels(p: Player) {
+  return p.history.flatMap((h) =>
+    h.stat.roleMetrics?.duels ? [h.stat.roleMetrics.duels] : [],
+  );
+}
+const sumList = (values: number[]) => values.reduce((a, b) => a + b, 0);
+const splits: Metric[] = Array.from({ length: 5 }, (_, i) => ({
+  label: `1v${i + 1}`,
+  desc: `Vitórias contra ${i + 1} adversário(s)`,
+  value: (p) =>
+    duels(p).length ? sumList(duels(p).map((d) => d.wins[i])) : null,
+}));
+const clutch: Metric[] = [
+  { label: "Ganhos", value: sum("clutches") },
+  ...splits,
+  {
+    label: "Tentativas",
+    value: (p) => {
+      const d = duels(p);
+      return d.length && d.every((x) => x.attempts)
+        ? sumList(d.flatMap((x) => x.attempts!))
+        : null;
+    },
+  },
+  {
+    label: "Sucesso",
+    suffix: "%",
+    value: (p) => {
+      const n = clutch[6].value(p);
+      return n ? (100 * sumList(duels(p).flatMap((x) => x.wins))) / n : null;
+    },
+  },
+];
+function DuelGrid({ data }: { data: import("@/lib/round-analysis").Duels }) {
+  return (
+    <div className="duel-grid">
+      {data.wins.map((v, i) => (
+        <div key={i}>
+          1v{i + 1}
+          <b className={v ? "positive" : ""}>
+            {v}
+            {data.attempts ? ` / ${data.attempts[i]}` : ""}
+          </b>
+        </div>
+      ))}
+    </div>
+  );
+}
 const tabs = [
   { label: "Visão geral", icon: ChartNoAxesColumn, cols: general },
   { label: "Combate", icon: Swords, cols: combat },
   { label: "Fantasy", icon: Trophy, cols: fantasy },
   { label: "Roles", icon: Crosshair, cols: general },
   { label: "Boosters", icon: Rocket, cols: general },
+  { label: "Clutches", icon: Target, cols: clutch },
 ];
 const leaders = [
   { m: general[0], label: "Melhor rating", icon: Trophy },
@@ -193,6 +255,13 @@ function History({ p }: { p: Player }) {
         const a = m.teamAId === p.teamId;
         return (
           <article key={m.id}>
+            <p>
+              {s.roleMetrics?.source === "demo"
+                ? "Demonstração"
+                : s.roleMetrics?.source === "cito"
+                  ? "Cito API"
+                  : "Importação local"}
+            </p>
             <strong>
               {m.mapName || "BO" + m.bestOf} · vs{" "}
               {(a ? m.teamB : m.teamA)?.name} · {a ? m.scoreA : m.scoreB}–
@@ -207,11 +276,21 @@ function History({ p }: { p: Player }) {
                 Rating: s.rating.toFixed(2),
                 ADR: s.adr.toFixed(1),
                 KAST: s.kast.toFixed(1) + "%",
-                AWP: s.awpKills,
-                "Flash assists": s.flashAssists,
+                AWP: s.roleMetrics?.unavailable?.includes("awpKills")
+                  ? "—"
+                  : s.awpKills,
+                "Flash assists": s.roleMetrics?.unavailable?.includes(
+                  "flashAssists",
+                )
+                  ? "—"
+                  : s.flashAssists,
                 Aberturas: s.openingKills,
-                Clutches: s.clutches,
-                Multikills: s.multiKills,
+                Clutches: s.roleMetrics?.unavailable?.includes("clutchesWon")
+                  ? "—"
+                  : s.clutches,
+                Multikills: s.roleMetrics?.unavailable?.includes("multiKills")
+                  ? "—"
+                  : s.multiKills,
                 "Pontos base": s.baseFantasyPoints,
                 Headshots: s.roleMetrics?.headshots ?? "—",
                 "Rating T / CT": `${s.roleMetrics?.tRating ?? "—"} / ${s.roleMetrics?.ctRating ?? "—"}`,
@@ -222,12 +301,29 @@ function History({ p }: { p: Player }) {
                 </div>
               ))}
             </div>
+            {s.roleMetrics?.duels && (
+              <>
+                <p>
+                  Clutches ganhos
+                  {s.roleMetrics.duels.attempts ? " / tentativas" : ""}
+                </p>
+                <DuelGrid data={s.roleMetrics.duels} />
+              </>
+            )}
             {maps.map((map) => (
-              <p key={map.id}>
-                {map.mapName} · {map.roundsPlayed} rondas · {map.kills}/
-                {map.deaths}/{map.assists} K/D/A · {map.headshots} HS ·{" "}
-                {map.kastRounds} rondas KAST
-              </p>
+              <div key={map.id}>
+                <p>
+                  {map.mapName} · {map.roundsPlayed} rondas · {map.kills}/
+                  {map.deaths}/{map.assists} K/D/A · {map.headshots} HS ·{" "}
+                  {map.kastRounds} rondas KAST
+                </p>
+                {maps.length > 1 &&
+                  s.roleMetrics?.mapDetails?.[map.mapNumber]?.duels && (
+                    <DuelGrid
+                      data={s.roleMetrics.mapDetails[map.mapNumber].duels!}
+                    />
+                  )}
+              </div>
             ))}
           </article>
         );
@@ -250,7 +346,7 @@ function Rates({ p, roles }: { p: Player; roles: boolean }) {
           : "Ativação em pelo menos um mapa."}{" "}
         — indica dados insuficientes.
       </p>
-      {(roles ? FANTASY_ROLES : FANTASY_BOOSTERS).map((item) => {
+      {(roles ? analysisRoles : FANTASY_BOOSTERS).map((item) => {
         const role = rr[item.id],
           booster = br[item.id];
         const pct = roles ? role.successPct : booster.pct;
@@ -258,6 +354,34 @@ function Rates({ p, roles }: { p: Player; roles: boolean }) {
           <div className="pv-rate" key={item.id}>
             <div>
               <strong>{item.label}</strong>
+              {history.length > 0 && (
+                <details className="rate-details">
+                  <summary>Detalhe por jogo</summary>
+                  {history.map((h) => {
+                    const res = roles
+                      ? buildRoleResults(h.stat, h.match)[item.id]
+                      : null;
+                    const boost = buildBoosterRates([h])[item.id];
+                    const opp =
+                      h.match.teamAId === p.teamId
+                        ? h.match.teamB
+                        : h.match.teamA;
+                    return (
+                      <p key={h.match.id}>
+                        vs {opp?.name} ·{" "}
+                        {h.match.mapName || "BO" + h.match.bestOf} ·{" "}
+                        {res
+                          ? `${res.reason} · ${res.points} pts`
+                          : boost.pct == null
+                            ? "Sem dados"
+                            : boost.triggered
+                              ? "Ativou · +5 pts"
+                              : "Não ativou · 0 pts"}
+                      </p>
+                    );
+                  })}
+                </details>
+              )}
               <p>
                 {"description" in item
                   ? item.description
@@ -347,7 +471,12 @@ function Modal({
                 </div>
               ))}
             </div>
-            {[...general, ...combat, ...fantasy.slice(1)].map((m) => {
+            {[
+              ...general,
+              ...combat,
+              ...clutch.slice(1),
+              ...fantasy.slice(1),
+            ].map((m) => {
               const x = m.value(a),
                 y = m.value(b),
                 diff =
@@ -387,7 +516,7 @@ function Modal({
                 </div>
                 <h3>Combate no torneio</h3>
                 <div className="pv-metrics">
-                  {combat.map((m) => (
+                  {[...combat, ...splits].map((m) => (
                     <div key={m.label}>
                       {m.label}
                       <b>{format(m, a)}</b>
@@ -467,7 +596,7 @@ export function PowerView({
       ),
     [players],
   );
-  const options = tab === 3 ? FANTASY_ROLES : FANTASY_BOOSTERS;
+  const options = tab === 3 ? analysisRoles : FANTASY_BOOSTERS;
   const definition = options.find((item) => item.id === criterion);
   const rr = (p: Player) => rates.get(p.id)!.roles[criterion];
   const br = (p: Player) => rates.get(p.id)!.boosters[criterion];
@@ -496,6 +625,7 @@ export function PowerView({
                 ? rr(p).major * 5 + rr(p).minor * 2 - rr(p).penalty * 2
                 : null,
           },
+          ...(criterion === "classicClutch" ? splits : []),
         ]
       : tab === 4
         ? [
@@ -512,6 +642,7 @@ export function PowerView({
               label: "Pontos",
               value: (p) => (br(p).pct === null ? null : br(p).triggered * 5),
             },
+            ...(criterion === "CLUTCH" ? splits : []),
           ]
         : tabs[tab].cols;
   const sort = cols[order];
@@ -582,10 +713,10 @@ export function PowerView({
         </section>
         {info && (
           <aside>
-            Dados de referência e jogos de exemplo do projeto, não um feed
-            oficial da HLTV. A visão geral usa os perfis. Combate soma os jogos
-            terminados com estatísticas individuais. Seleciona um jogador para
-            veres o detalhe.
+            Dados de referência, jogos de demonstração e importações
+            disponíveis. Não é um feed oficial da HLTV. A visão geral usa os
+            perfis. Combate soma os jogos terminados com estatísticas
+            individuais. Seleciona um jogador para veres o detalhe.
             {general.slice(0, -1).map((m) => (
               <p key={m.label}>
                 {m.label} — {m.desc}
@@ -631,7 +762,9 @@ export function PowerView({
                 className={tab === i ? "active" : ""}
                 onClick={() => {
                   setTab(i);
-                  choose(i === 4 ? "CARRY" : "Main AWP");
+                  choose(
+                    i === 4 ? "CLUTCH" : i === 3 ? "classicClutch" : "Main AWP",
+                  );
                   setOrder(i === 1 ? 1 : i === 2 ? 4 : 0);
                   setDesc(true);
                 }}
@@ -649,7 +782,19 @@ export function PowerView({
               Favoritos {stars.length || ""}
             </button>
           </div>
-          {tab >= 3 && definition && (
+          {tab === 5 && (
+            <div className="pv-rules">
+              <div>
+                <b>Clutches ganhos por situação</b>
+                <p>
+                  Conta o número de adversários vivos quando o jogador fica
+                  sozinho. A taxa usa apenas jogos com tentativas registadas. —
+                  indica falta de dados.
+                </p>
+              </div>
+            </div>
+          )}
+          {(tab === 3 || tab === 4) && definition && (
             <div className="pv-rules">
               <select
                 aria-label="Critério"
@@ -671,8 +816,11 @@ export function PowerView({
                   ? definition.description
                   : `+5: ${definition.majorRule} · +2: ${definition.minorRule}`}
                 <p>
-                  Simulação nos últimos 10 jogos com dados por jogador. — indica
-                  ausência de amostra.
+                  Simulação dos últimos 10 jogos. — indica ausência de amostra.{" "}
+                  {tab === 3 &&
+                    (criterion === "classicClutch"
+                      ? "Regra clássica: 0 pontos se falhar."
+                      : "Regras de referência: −2 pontos se falhar. O torneio atual usa a pontuação clássica.")}
                 </p>
               </div>
             </div>
@@ -712,9 +860,17 @@ export function PowerView({
                 <RotateCcw size={16} />
               </button>
             )}
-            <span>{rows.length} jogadores</span>
+            <span>
+              {tab !== 0 &&
+              players.some((p) =>
+                p.history.some((h) => h.stat.roleMetrics?.source === "demo"),
+              )
+                ? "Inclui exemplos · "
+                : ""}
+              {rows.length} jogadores
+            </span>
           </div>
-          {tab >= 3 &&
+          {(tab === 3 || tab === 4) &&
             !rows.some((p) => cols[0].value(p) !== null) &&
             rows.length > 0 && (
               <div className="pv-empty">

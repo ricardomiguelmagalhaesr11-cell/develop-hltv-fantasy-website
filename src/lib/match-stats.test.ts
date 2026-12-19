@@ -265,3 +265,17 @@ test("Single map history uses known rounds and does not infer missing headshots"
     null,
   );
 });
+
+test("Clutch booster requires a 1v2 or harder, not just a 1v1", () => {
+  const check = (wins: number[]) =>
+    buildBoosterRates([
+      {
+        match,
+        stat: stat({ roleMetrics: { duels: { wins } } }),
+        maps: [map()],
+      },
+    ]).CLUTCH.pct;
+  assert.equal(check([1, 0, 0, 0, 0]), 0);
+  assert.equal(check([0, 1, 0, 0, 0]), 100);
+  assert.equal(check([0, 0, 0, 1, 0]), 100);
+});

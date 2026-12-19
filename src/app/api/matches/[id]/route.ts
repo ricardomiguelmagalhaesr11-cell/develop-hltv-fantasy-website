@@ -46,6 +46,7 @@ export async function GET(
         openingKills: matchPlayerStats.openingKills,
         awpKills: matchPlayerStats.awpKills,
         clutches: matchPlayerStats.clutches,
+        roleMetrics: matchPlayerStats.roleMetrics,
         multiKills: matchPlayerStats.multiKills,
         baseFantasyPoints: matchPlayerStats.baseFantasyPoints,
         nickname: players.nickname,

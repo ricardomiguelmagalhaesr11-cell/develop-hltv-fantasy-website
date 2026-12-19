@@ -24,6 +24,7 @@ interface StatRow {
   openingKills: number;
   awpKills: number;
   clutches: number;
+  roleMetrics?:import('@/lib/scoring').FantasyRoleMetrics;
   baseFantasyPoints: number;
   nickname: string;
   country: string;
@@ -80,6 +81,7 @@ export function MatchModal({ matchId, onClose }: MatchModalProps) {
               <th className="px-2 py-1.5 text-right">ADR</th>
               <th className="px-2 py-1.5 text-right">KAST</th>
               <th className="px-2 py-1.5 text-right">OK / AWP</th>
+              {[1,2,3,4,5].map(n=><th key={n} className="px-2 text-right">1v{n}</th>)}
               <th className="px-2 py-1.5 text-right">Rating</th>
               <th className="px-3 py-1.5 text-right">Fantasy</th>
             </tr>
@@ -117,8 +119,9 @@ export function MatchModal({ matchId, onClose }: MatchModalProps) {
                     {s.kast.toFixed(1)}%
                   </td>
                   <td className="px-2 py-1.5 text-right tabular-nums text-[#929a9e]">
-                    {s.openingKills} / {s.awpKills}
+                    {s.openingKills} / {s.roleMetrics?.unavailable?.includes('awpKills')?'—':s.awpKills}
                   </td>
+                  {[0,1,2,3,4].map(i=><td key={i} className="px-2 text-right">{s.roleMetrics?.duels?.wins[i]??'—'}</td>)}
                   <td
                     className={`px-2 py-1.5 text-right tabular-nums ${getRatingClass(
                       s.rating

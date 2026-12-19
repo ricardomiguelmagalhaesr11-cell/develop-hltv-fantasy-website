@@ -161,7 +161,7 @@ function BoosterPowerView({
       ) : !entry || "error" in entry ? (
         <p className="mt-2 text-xs text-[#a6b9c7]">Não foi possível carregar as estatísticas.</p>
       ) : !supported ? (
-        <p className="mt-2 text-xs text-[#a6b9c7]">O Cito não fornece as métricas necessárias para este booster.</p>
+        <p className="mt-2 text-xs text-[#a6b9c7]">Sem dados suficientes para avaliar este booster.</p>
       ) : ranked.length === 0 ? (
         <p className="mt-2 text-xs text-[#a6b9c7]">Ainda não há jogos com dados para calcular percentagens.</p>
       ) : (
@@ -180,6 +180,7 @@ function BoosterPowerView({
                     <span className="truncate text-[11px] font-bold text-white">{row.nickname}</span>
                     <span className="shrink-0 text-[9px] text-[#8ba1b1]">{row.teamCode}</span>
                   </span>
+                  {booster.id==='CLUTCH'&&row.clutchWins&&<span className="block text-[10px] text-[#93bfff]">{row.clutchWins.slice(1).map((w,i)=>`1v${i+2}: ${w}`).join(' · ')}</span>}
                   <span className="mt-0.5 block h-1 overflow-hidden rounded bg-[#10202b]">
                     <span className="block h-full rounded bg-[#65c299]" style={{ width: `${row.rate.pct ?? 0}%` }} />
                   </span>

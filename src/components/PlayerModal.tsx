@@ -34,6 +34,7 @@ interface PlayerHistoryRow {
   openingKills: number;
   awpKills: number;
   clutches: number;
+  duels?:import('@/lib/round-analysis').Duels;
   baseFantasyPoints: number;
 }
 
@@ -262,6 +263,7 @@ export function PlayerModal({
                       </td>
                       <td className="px-2 py-1.5 text-right tabular-nums">
                         {h.kills}-{h.deaths}
+                        {h.duels&&<div className="whitespace-nowrap text-[10px] text-[#93bfff]">{h.duels.wins.map((v,i)=>`1v${i+1}: ${v}`).join(' · ')}</div>}
                       </td>
                       <td className="px-2 py-1.5 text-right tabular-nums">
                         {h.adr.toFixed(1)}

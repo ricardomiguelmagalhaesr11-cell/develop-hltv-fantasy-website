@@ -1,3 +1,5 @@
+import {after} from "next/server";
+import {syncFinished} from "@/lib/match-stats-service";
 import { inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { matchMapPlayerStats, matchPlayerStats } from "@/db/schema";
@@ -24,6 +26,7 @@ export default async function Home(props: {
         parseMatchStart(b.scheduledAt) - parseMatchStart(a.scheduledAt) ||
         b.id - a.id,
     );
+  if(process.env.CITO_API_KEY) after(async()=>{await syncFinished(games.filter(g=>g.hltvMatchId).map(g=>g.id))});
   const ids = games.map((m) => m.id);
   const [stats, maps] = ids.length
     ? await Promise.all([

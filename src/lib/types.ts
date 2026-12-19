@@ -321,6 +321,7 @@ export interface RoleRateDTO {
 }
 
 export interface MatchPowerPlayerDTO {
+  clutchWins?:number[];
   playerId: number;
   nickname: string;
   teamId: number;

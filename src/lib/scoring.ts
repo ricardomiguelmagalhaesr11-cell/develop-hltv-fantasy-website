@@ -2,6 +2,12 @@ import { ROLE_POINTS } from "./constants";
 
 export interface FantasyRoleMetrics {
   roundsPlayed?: number;
+  duels?: import('./round-analysis').Duels;
+  source?: 'cito'|'demo'|'manual';
+  refreshed?: number;
+  unavailable?: string[];
+  mapDetails?: Record<number, import('./round-analysis').Extra>;
+  firstDeaths?: number;
   supportRounds?: number;
   headshots?: number;
   smgKills?: number;
@@ -69,6 +75,8 @@ export function evaluateHltvRoleBonus(
   match: { won: boolean | null; bestOf: number; scoreA: number; scoreB: number; roundsA: number; roundsB: number }
 ): RoleResult {
   const missing: RoleResult = { points: 0, tier: "none", reason: "Sem dados para avaliar a role" };
+  const required: Record<string,string>={'Main AWP':'awpKills','Multi Fragger':'multiKills','Entry Fragger':'firstKills','Stathunter':'rating','Noob':'rating'};
+  if(metrics?.unavailable?.includes(required[role])) return missing;
   const result = (tier: keyof typeof ROLE_POINTS, reason: string): RoleResult => ({ points: ROLE_POINTS[tier], tier, reason });
   const bounds = (value: number | undefined, major: number, minor: number, unit: string, lower = false): RoleResult => {
     if (value === undefined || !Number.isFinite(value)) return missing;

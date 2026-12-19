@@ -55,6 +55,7 @@ export async function GET(
           openingKills: matchPlayerStats.openingKills,
           awpKills: matchPlayerStats.awpKills,
           clutches: matchPlayerStats.clutches,
+          roleMetrics:matchPlayerStats.roleMetrics,
           baseFantasyPoints: matchPlayerStats.baseFantasyPoints,
         },
         match: matches,
@@ -98,6 +99,7 @@ export async function GET(
         openingKills: stat.openingKills,
         awpKills: stat.awpKills,
         clutches: stat.clutches,
+        duels:stat.roleMetrics?.duels,
         baseFantasyPoints: stat.baseFantasyPoints,
       };
     });

@@ -1,3 +1,4 @@
+import { analyseRounds, type Extra } from "./round-analysis";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import {
@@ -7,6 +8,7 @@ import {
   players,
   teams,
 } from "@/db/schema";
+import { recalculateStandingsAndScores } from "./tournament-service";
 import { ensureFantasyBoosterSchema } from "@/db/ensure-booster-schema";
 import { deriveMapPlacementFlags, parseMatchStart } from "./booster-triggers";
 import {
@@ -25,7 +27,7 @@ import type {
 } from "./types";
 
 const API_ORIGIN = "https://api.citoapi.com";
-const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 10_000;
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -34,24 +36,22 @@ function record(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-async function fetchCitoMaps(hltvMatchId: number, key: string): Promise<CitoParsedMap[] | null> {
+async function cito(path: string, key: string): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    const response = await fetch(
-      `${API_ORIGIN}/api/v1/cs2/matches/cs2-match-${hltvMatchId}/maps`,
-      {
-        headers: { "x-api-key": key },
-        cache: "no-store",
-        signal: controller.signal,
-      }
-    );
+    const response = await fetch(`${API_ORIGIN}/api/v1/cs2/${path}`, {
+      headers: { "x-api-key": key },
+      cache: "no-store",
+      redirect: "error",
+      signal: controller.signal,
+    });
     if (!response.ok) return null;
     const body = await response.text();
     if (Buffer.byteLength(body, "utf8") > MAX_RESPONSE_BYTES) return null;
     const envelope = record(JSON.parse(body));
     if (envelope?.success !== true) return null;
-    return parseCitoMapsPayload(envelope.data);
+    return envelope.data;
   } catch {
     return null;
   } finally {
@@ -59,137 +59,228 @@ async function fetchCitoMaps(hltvMatchId: number, key: string): Promise<CitoPars
   }
 }
 
-interface AggregatePlayer {
-  teamId: number;
-  kills: number;
-  deaths: number;
-  assists: number;
-  flashAssists: number;
-  headshots: number;
-  rounds: number;
-  kastWeighted: number;
-  adrWeighted: number;
-  ratingWeighted: number;
-  weightedRounds: number;
-  openingKills: number;
-  multiKills: number;
-  clutches: number;
+const attempts = new Map<number, number>();
+async function fetchCitoMaps(id: number, key: string) {
+  const maps = parseCitoMapsPayload(
+    await cito(`matches/cs2-match-${id}/maps`, key),
+  );
+  await Promise.all(
+    maps.map(async (map) => {
+      const timeline = await cito(
+        `maps/cs2-match-${id}-map-${map.mapNumber}/rounds`,
+        key,
+      );
+      analyseRounds(map, timeline);
+    }),
+  );
+  return maps;
 }
 
+type Line = CitoParsedMap["players"][number] & {
+  teamId: number;
+  playerId: number;
+  rounds: number;
+  mapNumber: number;
+};
+function aggregate(lines: Line[]) {
+  const sum = (fn: (p: Line) => number) => lines.reduce((s, p) => s + fn(p), 0);
+  const total = (k: keyof Extra) =>
+    lines.every((p) => typeof p.extra[k] === "number")
+      ? sum((p) => Number(p.extra[k]))
+      : undefined;
+  const roundsPlayed = sum((p) => p.rounds);
+  const avg = (fn: (p: Line) => number | null | undefined) =>
+    sum((p) => (fn(p) ?? 0) * p.rounds) / roundsPlayed;
+  const unavailable = [
+    ...new Set([
+      ...lines.flatMap((p) => p.missing),
+      ...(
+        ["clutchesWon", "multiKills", "awpKills", "flashAssists"] as const
+      ).filter((k) => total(k) === undefined),
+    ]),
+  ];
+  const duels = lines.every((p) => p.extra.duels)
+    ? {
+        wins: Array.from({ length: 5 }, (_, i) =>
+          sum((p) => p.extra.duels!.wins[i]),
+        ),
+        attempts: lines.every((p) => p.extra.duels?.attempts)
+          ? Array.from({ length: 5 }, (_, i) =>
+              sum((p) => p.extra.duels!.attempts![i]),
+            )
+          : undefined,
+      }
+    : undefined;
+  return {
+    playerId: lines[0].playerId,
+    teamId: lines[0].teamId,
+    kills: sum((p) => p.kills),
+    deaths: sum((p) => p.deaths),
+    assists: sum((p) => p.assists),
+    flashAssists: sum((p) => p.flashAssists),
+    adr: avg((p) => p.adr),
+    kast: 100 * avg((p) => p.kast),
+    rating: avg((p) => p.rating),
+    openingKills: sum((p) => p.firstKills),
+    awpKills: total("awpKills") ?? 0,
+    multiKills: sum((p) => p.multiKills),
+    clutches: sum((p) => p.clutches),
+    roleMetrics: {
+      source: "cito" as const,
+      refreshed: Date.now(),
+      unavailable,
+      roundsPlayed,
+      duels,
+      firstDeaths: sum((p) => p.firstDeaths),
+      headshots: unavailable.includes("headshots")
+        ? undefined
+        : sum((p) => p.headshots),
+      smgKills: total("smgKills"),
+      shotgunKills: total("shotgunKills"),
+      supportRounds: total("supportRounds"),
+      tRating:
+        total("tRating") === undefined
+          ? undefined
+          : avg((p) => p.extra.tRating),
+      ctRating:
+        total("ctRating") === undefined
+          ? undefined
+          : avg((p) => p.extra.ctRating),
+      mapDetails: Object.fromEntries(lines.map((p) => [p.mapNumber, p.extra])),
+    },
+  };
+}
 async function persistCitoMaps(
   match: typeof matches.$inferSelect,
   teamRows: Array<typeof teams.$inferSelect>,
   playerRows: Array<typeof players.$inferSelect>,
-  parsedMaps: CitoParsedMap[]
-): Promise<void> {
+  maps: CitoParsedMap[],
+) {
+  if (
+    !maps.length ||
+    maps.length < (match.bestOf === 1 ? 1 : match.scoreA + match.scoreB)
+  )
+    return false;
   await ensureFantasyBoosterSchema();
-  const aggregate = new Map<number, AggregatePlayer>();
+  const byPlayer = new Map<number, Line[]>();
   const mapRows: Array<typeof matchMapPlayerStats.$inferInsert> = [];
-
-  for (const map of parsedMaps) {
-    const resolved = map.players.flatMap((entry) => {
-      const found = resolveCitoPlayer(entry.playerName, entry.teamName, teamRows, playerRows);
-      return found ? [{ ...entry, ...found }] : [];
+  for (const map of maps) {
+    const lines = map.players.flatMap((p) => {
+      const found = resolveCitoPlayer(
+        p.playerName,
+        p.teamName,
+        teamRows,
+        playerRows,
+      );
+      return found && [match.teamAId, match.teamBId].includes(found.teamId)
+        ? [
+            {
+              ...p,
+              ...found,
+              rounds: map.roundsPlayed,
+              mapNumber: map.mapNumber,
+            },
+          ]
+        : [];
     });
-    if (resolved.length === 0) continue;
-    const withFlags = deriveMapPlacementFlags(
-      resolved.map((entry) => ({
-        playerId: entry.playerId,
-        teamId: entry.teamId,
-        kills: entry.kills,
-        assists: entry.assists,
-        deaths: entry.deaths,
-        headshots: entry.headshots,
-      }))
-    );
-
-    resolved.forEach((entry, index) => {
-      const flags = withFlags[index];
-      const kastRounds = entry.kast !== null ? Math.round(entry.kast * map.roundsPlayed) : 0;
+    if (
+      new Set(lines.map((p) => p.playerId)).size !== 10 ||
+      lines.length !== 10 ||
+      lines.some((p) => p.rating === null)
+    )
+      return false;
+    if (lines.filter((p) => p.teamId === match.teamAId).length !== 5)
+      return false;
+    const flags = deriveMapPlacementFlags(lines);
+    lines.forEach((p, i) => {
+      byPlayer.set(p.playerId, [...(byPlayer.get(p.playerId) ?? []), p]);
+      const x = p.extra;
       mapRows.push({
         matchId: match.id,
         mapNumber: map.mapNumber,
         mapName: map.mapName,
-        playerId: entry.playerId,
-        teamId: entry.teamId,
-        roundsPlayed: map.roundsPlayed,
-        kills: entry.kills,
-        deaths: entry.deaths,
-        assists: entry.assists,
-        flashAssists: entry.flashAssists,
-        headshots: entry.headshots,
-        kastRounds,
-        topOfScoreboard: flags.topOfScoreboard,
-        bottomOfScoreboard: flags.bottomOfScoreboard,
-        aimBot: flags.aimBot,
+        playerId: p.playerId,
+        teamId: p.teamId,
+        roundsPlayed: p.rounds,
+        kills: p.kills,
+        deaths: p.deaths,
+        assists: p.assists,
+        flashAssists: p.flashAssists,
+        headshots: p.headshots,
+        kastRounds: Math.round((p.kast ?? 0) * p.rounds),
+        clutchesWon: x.duels?.wins.slice(1).reduce((a, b) => a + b, 0) ?? 0,
+        tradeKills: x.tradeKills,
+        tradedDeaths: x.tradedDeaths,
+        savedLostRounds: x.savedLostRounds,
+        knifeKills: x.knifeKills,
+        zeusKills: x.zeusKills,
+        shotgunKills: x.shotgunKills,
+        smgKills: x.smgKills,
+        grenadeKills: x.grenadeKills,
+        quadRounds: x.quadRounds,
+        bestPistolRound: x.bestPistolRound,
+        damageAssists: x.damageAssists,
+        topOfScoreboard: flags[i].topOfScoreboard,
+        bottomOfScoreboard: flags[i].bottomOfScoreboard,
+        aimBot: flags[i].aimBot,
       });
-
-      const current = aggregate.get(entry.playerId) ?? {
-        teamId: entry.teamId,
-        kills: 0,
-        deaths: 0,
-        assists: 0,
-        flashAssists: 0,
-        headshots: 0,
-        rounds: 0,
-        kastWeighted: 0,
-        adrWeighted: 0,
-        ratingWeighted: 0,
-        weightedRounds: 0,
-        openingKills: 0,
-        multiKills: 0,
-        clutches: 0,
-      };
-      current.kills += entry.kills;
-      current.deaths += entry.deaths;
-      current.assists += entry.assists;
-      current.flashAssists += entry.flashAssists;
-      current.headshots += entry.headshots;
-      current.rounds += map.roundsPlayed;
-      current.openingKills += entry.firstKills;
-      current.multiKills += entry.multiKills;
-      current.clutches += entry.clutches;
-      if (entry.kast !== null) current.kastWeighted += entry.kast * map.roundsPlayed;
-      if (entry.adr !== null) current.adrWeighted += entry.adr * map.roundsPlayed;
-      if (entry.rating !== null) current.ratingWeighted += entry.rating * map.roundsPlayed;
-      current.weightedRounds += map.roundsPlayed;
-      aggregate.set(entry.playerId, current);
     });
   }
-  if (mapRows.length === 0) return;
-
-  const statRows: Array<typeof matchPlayerStats.$inferInsert> = [...aggregate.entries()].map(
-    ([playerId, entry]) => ({
-      matchId: match.id,
-      playerId,
-      teamId: entry.teamId,
-      kills: entry.kills,
-      deaths: entry.deaths,
-      assists: entry.assists,
-      flashAssists: entry.flashAssists,
-      adr: entry.weightedRounds > 0 ? entry.adrWeighted / entry.weightedRounds : 0,
-      kast: entry.weightedRounds > 0 ? (entry.kastWeighted / entry.weightedRounds) * 100 : 0,
-      rating: entry.weightedRounds > 0 ? entry.ratingWeighted / entry.weightedRounds : 1,
-      openingKills: entry.openingKills,
-      multiKills: entry.multiKills,
-      clutches: entry.clutches,
-      roleMetrics: {
-        roundsPlayed: entry.rounds,
-        headshots: entry.headshots,
-      },
-    })
-  );
-
+  const stats = [...byPlayer.values()].map((lines) => ({
+    matchId: match.id,
+    ...aggregate(lines),
+  }));
   await db.transaction(async (tx) => {
-    if (statRows.length > 0) {
-      await tx.insert(matchPlayerStats).values(statRows).onConflictDoNothing();
-    }
-    await tx.insert(matchMapPlayerStats).values(mapRows).onConflictDoNothing();
+    for (const row of stats)
+      await tx
+        .insert(matchPlayerStats)
+        .values(row)
+        .onConflictDoUpdate({
+          target: [matchPlayerStats.matchId, matchPlayerStats.playerId],
+          set: row,
+        });
+    await tx
+      .delete(matchMapPlayerStats)
+      .where(eq(matchMapPlayerStats.matchId, match.id));
+    await tx.insert(matchMapPlayerStats).values(mapRows);
   });
+  await recalculateStandingsAndScores(match.tournamentId);
+  return true;
 }
 
-export async function loadMatchStats(matchId: number): Promise<MatchStatsPayloadDTO | null> {
-  const [match] = await db.select().from(matches).where(eq(matches.id, matchId)).limit(1);
+export async function syncFinished(ids: number[]) {
+  if (!process.env.CITO_API_KEY || !ids.length) return 0;
+  const rows = await db
+    .select()
+    .from(matchPlayerStats)
+    .where(inArray(matchPlayerStats.matchId, ids));
+  let count = 0,
+    checked = 0;
+  for (const id of ids) {
+    const meta = rows.find((r) => r.matchId === id)?.roleMetrics;
+    if (
+      meta?.source === "manual" ||
+      meta?.source === "demo" ||
+      meta?.duels ||
+      (meta?.refreshed ?? 0) > Date.now() - 6 * 3600000 ||
+      (attempts.get(id) ?? 0) > Date.now() - 900000
+    )
+      continue;
+    const payload = await loadMatchStats(id);
+    if (payload?.source === "cito") count++;
+    if (++checked >= 3) break;
+  }
+  return count;
+}
+
+export async function loadMatchStats(
+  matchId: number,
+): Promise<MatchStatsPayloadDTO | null> {
+  const [match] = await db
+    .select()
+    .from(matches)
+    .where(eq(matches.id, matchId))
+    .limit(1);
   if (!match) return null;
 
   const teamRows = await db
@@ -211,9 +302,12 @@ export async function loadMatchStats(matchId: number): Promise<MatchStatsPayload
     .where(eq(matchMapPlayerStats.matchId, match.id))
     .orderBy(asc(matchMapPlayerStats.mapNumber));
 
-  let source: MatchStatsSource = statRows.length > 0 || mapRows.length > 0
-    ? "database"
-    : match.status === "finished" ? "unavailable" : "not_started";
+  let source: MatchStatsSource =
+    statRows.length > 0 || mapRows.length > 0
+      ? "database"
+      : match.status === "finished"
+        ? "unavailable"
+        : "not_started";
   let fetchedAt: string | null = null;
 
   const key = process.env.CITO_API_KEY?.trim();
@@ -221,11 +315,22 @@ export async function loadMatchStats(matchId: number): Promise<MatchStatsPayload
     key &&
     match.status === "finished" &&
     match.hltvMatchId !== null &&
-    mapRows.length === 0
+    !statRows.some(
+      (s) =>
+        s.roleMetrics?.duels ||
+        s.roleMetrics?.source === "demo" ||
+        s.roleMetrics?.source === "manual" ||
+        (s.roleMetrics?.refreshed ?? 0) > Date.now() - 6 * 3600000,
+    ) &&
+    (attempts.get(matchId) ?? 0) < Date.now() - 900000
   ) {
+    attempts.set(matchId, Date.now());
     const parsedMaps = await fetchCitoMaps(match.hltvMatchId, key);
-    if (parsedMaps && parsedMaps.length > 0) {
-      await persistCitoMaps(match, teamRows, playerRows, parsedMaps);
+    if (
+      parsedMaps.length &&
+      parsedMaps.length * 10 >= mapRows.length &&
+      (await persistCitoMaps(match, teamRows, playerRows, parsedMaps))
+    ) {
       statRows = await db
         .select()
         .from(matchPlayerStats)
@@ -235,14 +340,17 @@ export async function loadMatchStats(matchId: number): Promise<MatchStatsPayload
         .from(matchMapPlayerStats)
         .where(eq(matchMapPlayerStats.matchId, match.id))
         .orderBy(asc(matchMapPlayerStats.mapNumber));
-      source = statRows.length > 0 || mapRows.length > 0 ? "cito" : "unavailable";
+      source =
+        statRows.length > 0 || mapRows.length > 0 ? "cito" : "unavailable";
       fetchedAt = new Date().toISOString();
     }
   }
 
   const playerById = new Map(playerRows.map((player) => [player.id, player]));
   const teamById = new Map(teamRows.map((team) => [team.id, team]));
-  const toStat = (stat: typeof matchPlayerStats.$inferSelect): MatchStatLineDTO => ({
+  const toStat = (
+    stat: typeof matchPlayerStats.$inferSelect,
+  ): MatchStatLineDTO => ({
     id: stat.id,
     playerId: stat.playerId,
     teamId: stat.teamId,
@@ -262,7 +370,9 @@ export async function loadMatchStats(matchId: number): Promise<MatchStatsPayload
     roleMetrics: stat.roleMetrics ?? null,
     baseFantasyPoints: stat.baseFantasyPoints,
   });
-  const toMap = (map: typeof matchMapPlayerStats.$inferSelect): MatchMapStatLineDTO => ({
+  const toMap = (
+    map: typeof matchMapPlayerStats.$inferSelect,
+  ): MatchMapStatLineDTO => ({
     id: map.id,
     matchId: map.matchId,
     mapNumber: map.mapNumber,
@@ -298,7 +408,7 @@ export async function loadMatchStats(matchId: number): Promise<MatchStatsPayload
   const maps = mapRows.map(toMap);
 
   const matchTeamIds = new Set(
-    [match.teamAId, match.teamBId].filter((id): id is number => id !== null)
+    [match.teamAId, match.teamBId].filter((id): id is number => id !== null),
   );
   const identities: PowerPlayerIdentity[] = playerRows
     .filter((player) => matchTeamIds.has(player.teamId))
@@ -320,22 +430,25 @@ export async function loadMatchStats(matchId: number): Promise<MatchStatsPayload
         and(
           eq(matches.tournamentId, match.tournamentId),
           eq(matches.status, "finished"),
-          inArray(matchPlayerStats.playerId, playerIds)
-        )
+          inArray(matchPlayerStats.playerId, playerIds),
+        ),
       )
       .orderBy(desc(matches.id));
-    const historyMatchIds = [...new Set(historyRows.map((row) => row.match.id))];
-    const historyMapRows = historyMatchIds.length > 0
-      ? await db
-          .select()
-          .from(matchMapPlayerStats)
-          .where(
-            and(
-              inArray(matchMapPlayerStats.matchId, historyMatchIds),
-              inArray(matchMapPlayerStats.playerId, playerIds)
+    const historyMatchIds = [
+      ...new Set(historyRows.map((row) => row.match.id)),
+    ];
+    const historyMapRows =
+      historyMatchIds.length > 0
+        ? await db
+            .select()
+            .from(matchMapPlayerStats)
+            .where(
+              and(
+                inArray(matchMapPlayerStats.matchId, historyMatchIds),
+                inArray(matchMapPlayerStats.playerId, playerIds),
+              ),
             )
-          )
-      : [];
+        : [];
     const historyMapsByPlayerMatch = new Map<string, MatchMapStatLineDTO[]>();
     for (const mapRow of historyMapRows) {
       const key = `${mapRow.matchId}:${mapRow.playerId}`;
@@ -348,7 +461,10 @@ export async function loadMatchStats(matchId: number): Promise<MatchStatsPayload
       list.push({
         match: { ...row.match, teamA: null, teamB: null },
         stat: toStat(row.stat),
-        maps: historyMapsByPlayerMatch.get(`${row.match.id}:${row.stat.playerId}`) ?? [],
+        maps:
+          historyMapsByPlayerMatch.get(
+            `${row.match.id}:${row.stat.playerId}`,
+          ) ?? [],
       });
       historyByPlayer.set(row.stat.playerId, list);
     }
@@ -359,10 +475,12 @@ export async function loadMatchStats(matchId: number): Promise<MatchStatsPayload
           .sort((a, b) => {
             const timeA = parseMatchStart(a.match.scheduledAt);
             const timeB = parseMatchStart(b.match.scheduledAt);
-            return (Number.isFinite(timeB) ? timeB : 0) - (Number.isFinite(timeA) ? timeA : 0)
-              || b.match.id - a.match.id;
+            return (
+              (Number.isFinite(timeB) ? timeB : 0) -
+                (Number.isFinite(timeA) ? timeA : 0) || b.match.id - a.match.id
+            );
           })
-          .slice(0, 10)
+          .slice(0, 10),
       );
     }
   }

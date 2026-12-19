@@ -18,6 +18,7 @@ import {
   recalculateTournamentPrices,
 } from "@/lib/tournament-service";
 
+const duelSchema=z.object({wins:z.array(z.number().int().min(0).max(127)).length(5),attempts:z.array(z.number().int().min(0).max(127)).length(5).optional()}).refine(d=>d.wins.every((v,i)=>!d.attempts||v<=d.attempts[i]),'Vitórias acima das tentativas');
 const importMatchSchema = z.object({
   mode: z.literal("match_stats"),
   matchId: z.number().int().positive().optional(),
@@ -47,6 +48,7 @@ const importMatchSchema = z.object({
         clutches: z.number().int().min(0).default(0),
         multiKills: z.number().int().min(0).default(0),
         roleMetrics: z.object({
+          duels:duelSchema.optional(),
           roundsPlayed: z.number().int().min(1).max(889).optional(),
           supportRounds: z.number().int().min(0).max(889).optional(),
           headshots: z.number().int().min(0).optional(),
@@ -75,6 +77,7 @@ const importMatchSchema = z.object({
               damageAssists: z.number().int().min(0).optional(),
               headshots: z.number().int().min(0).default(0),
               kastRounds: z.number().int().min(0).default(0),
+              duels:duelSchema.optional(),
               clutchesWon: z.number().int().min(0).default(0),
               tradeKills: z.number().int().min(0).default(0),
               tradedDeaths: z.number().int().min(0).default(0),
@@ -277,6 +280,8 @@ export async function POST(req: Request) {
         missing.push(ps.nickname);
         continue;
       }
+      const entries=data.maps?.flatMap(m=>m.players.filter(v=>v.nickname.toLowerCase()===ps.nickname.toLowerCase()).map(v=>({...v,mapNumber:m.mapNumber})))??[];
+      const duels=entries.length&&entries.every(v=>v.duels)?{wins:Array.from({length:5},(_,i)=>entries.reduce((s,v)=>s+v.duels!.wins[i],0)),attempts:entries.every(v=>v.duels?.attempts)?Array.from({length:5},(_,i)=>entries.reduce((s,v)=>s+v.duels!.attempts![i],0)):undefined}:ps.roleMetrics?.duels;
       statValues.push({
         matchId: match.id,
         playerId: p.id,
@@ -290,9 +295,9 @@ export async function POST(req: Request) {
         rating: ps.rating,
         openingKills: ps.openingKills,
         awpKills: ps.awpKills,
-        clutches: ps.clutches,
+        clutches: duels?.wins.reduce((a,b)=>a+b,0)??ps.clutches,
         multiKills: ps.multiKills,
-        roleMetrics: ps.roleMetrics,
+        roleMetrics: {...ps.roleMetrics,source:"manual" as const,duels,mapDetails:Object.fromEntries(entries.map(({nickname,mapNumber,...stats})=>[mapNumber,stats]))},
       });
     }
 
@@ -336,7 +341,7 @@ export async function POST(req: Request) {
               ps.damageAssists ?? Math.max(0, ps.assists - ps.flashAssists),
             headshots: ps.headshots,
             kastRounds: ps.kastRounds,
-            clutchesWon: ps.clutchesWon,
+            clutchesWon: ps.duels?.wins.slice(1).reduce((a,b)=>a+b,0)??ps.clutchesWon,
             tradeKills: ps.tradeKills,
             tradedDeaths: ps.tradedDeaths,
             savedLostRounds: ps.savedLostRounds,

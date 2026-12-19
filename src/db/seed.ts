@@ -1,4 +1,5 @@
 import "dotenv/config";
+import {deriveMapPlacementFlags} from "../lib/booster-triggers";
 import { randomBytes } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { eq } from "drizzle-orm";
@@ -12,6 +13,7 @@ import {
   leagues,
   matches,
   matchPlayerStats,
+  matchMapPlayerStats,
   players,
   teams,
   tournaments,
@@ -542,40 +544,19 @@ async function seed() {
   ];
 
   await ensureFantasyBoosterSchema();
-  await db.insert(matchPlayerStats).values([
-    ...m1Stats.map((s) => ({
-      matchId: m1.id,
-      playerId: playerIdByNick.get(s.nick)!,
-      teamId: tid(s.team),
-      kills: s.k,
-      deaths: s.d,
-      assists: s.a,
-      flashAssists: s.fa,
-      adr: s.adr,
-      kast: s.kast,
-      rating: s.r,
-      openingKills: s.ok,
-      awpKills: s.awp,
-      clutches: s.cl,
-      multiKills: s.mk,
-    })),
-    ...m2Stats.map((s) => ({
-      matchId: m2.id,
-      playerId: playerIdByNick.get(s.nick)!,
-      teamId: tid(s.team),
-      kills: s.k,
-      deaths: s.d,
-      assists: s.a,
-      flashAssists: s.fa,
-      adr: s.adr,
-      kast: s.kast,
-      rating: s.r,
-      openingKills: s.ok,
-      awpKills: s.awp,
-      clutches: s.cl,
-      multiKills: s.mk,
-    })),
-  ]);
+  // Synthetic examples only: never assign a provider ID to these games.
+  for(const [game,lines,rounds] of [[m1,m1Stats,14],[m2,m2Stats,22]] as const){
+    const rows=lines.map((s,i)=>{
+      const wins=[0,0,0,0,0]; if(s.cl)wins[s.nick==='Magic'?2:s.nick==='kL1o'?1:0]=s.cl;
+      const attempts=wins.map((w,j)=>w+Number(j===(i%4)&&i>0));
+      const duels={wins,attempts};
+      const details={duels,clutchesWon:s.cl-wins[0],tradeKills:Math.floor(s.k/4),tradedDeaths:Math.floor(s.d/3),flashAssists:s.fa,damageAssists:s.a-s.fa,smgKills:i===1?3:0,shotgunKills:0,grenadeKills:Number(i===2),savedLostRounds:i===6?3:0,knifeKills:0,zeusKills:0,quadRounds:Number(i===0),bestPistolRound:i===0||i===2};
+      return {matchId:game.id,playerId:playerIdByNick.get(s.nick)!,teamId:tid(s.team),kills:s.k,deaths:s.d,assists:s.a,flashAssists:s.fa,adr:s.adr,kast:s.kast,rating:s.r,openingKills:s.ok,awpKills:s.awp,clutches:s.cl,multiKills:s.mk,roleMetrics:{source:'demo' as const,duels,roundsPlayed:rounds,headshots:Math.round(s.k*(s.awp?.28:.56)),supportRounds:s.a,smgKills:details.smgKills,shotgunKills:0,tRating:+(s.r-.05).toFixed(2),ctRating:+(s.r+.05).toFixed(2),mapDetails:{1:details}}};
+    });
+    await db.insert(matchPlayerStats).values(rows);
+    const flags=deriveMapPlacementFlags(rows.map(s=>({...s,headshots:s.roleMetrics.headshots})));
+    await db.insert(matchMapPlayerStats).values(rows.map((s,i)=>({matchId:s.matchId,teamId:s.teamId,playerId:s.playerId,mapNumber:1,mapName:game.mapName!,roundsPlayed:rounds,kills:s.kills,deaths:s.deaths,assists:s.assists,kastRounds:Math.round(s.kast*rounds/100),headshots:s.roleMetrics.headshots,...s.roleMetrics.mapDetails[1],topOfScoreboard:flags[i].topOfScoreboard,bottomOfScoreboard:flags[i].bottomOfScoreboard,aimBot:flags[i].aimBot})));
+  }
 
   // 6. Users (Admin + Demo User + 10 Community Managers)
   const adminHash = await bcrypt.hash(adminPassword, 10);

@@ -1,6 +1,11 @@
+import { readExtra, type Extra } from "./round-analysis";
 import { FANTASY_BOOSTERS, FANTASY_ROLES } from "./constants";
 import { evaluateBoosterOnMap } from "./booster-triggers";
-import { evaluateHltvRoleBonus, type StatLineInput } from "./scoring";
+import {
+  evaluateLegacyRoleBonus,
+  evaluateHltvRoleBonus,
+  type StatLineInput,
+} from "./scoring";
 import type {
   BoosterRateDTO,
   MatchMapStatLineDTO,
@@ -65,19 +70,65 @@ export function buildBoosterRates(
   };
   for (const booster of FANTASY_BOOSTERS) {
     const fromMap = boosterSupportsCitoStats(booster.id);
-    const evaluable = history.filter(
-      (entry) =>
-        (fromMap && entry.maps.length > 0) ||
-        fallback(entry, booster.id) !== null,
-    );
+    const fields: Record<string, (keyof Extra)[]> = {
+      CLUTCH: ["clutchesWon"],
+      FLASH: ["flashAssists"],
+      AVENGER: ["tradeKills"],
+      BAIT: ["tradedDeaths"],
+      RAMBO: ["knifeKills", "zeusKills", "shotgunKills"],
+      KOBE: ["grenadeKills"],
+      SAVER: ["savedLostRounds"],
+      ASSIST: ["damageAssists"],
+      QUAD: ["quadRounds"],
+      FARMER: ["smgKills"],
+      BEST_PISTOL_ROUND: ["bestPistolRound"],
+    };
+    const evaluable = history
+      .map((entry) => {
+        const meta = entry.stat.roleMetrics;
+        if (booster.id === "HELLCASE") return true;
+        if (booster.id === "CLUTCH" && meta?.duels)
+          return meta.duels.wins.slice(1).some((n) => n > 0);
+        if (booster.id === "CLUTCH" && meta?.source === "cito" && !meta.duels)
+          return entry.maps.some((m) => m.clutchesWon > 0)
+            ? true
+            : entry.stat.clutches === 0 &&
+                !meta.unavailable?.includes("clutchesWon")
+              ? false
+              : null;
+        if (!entry.maps.length)
+          return meta?.unavailable?.includes(
+            (
+              {
+                CLUTCH: "clutchesWon",
+                FLASH: "flashAssists",
+                MISTER_CONSISTENT: "kast",
+              } as Record<string, string>
+            )[booster.id],
+          )
+            ? null
+            : fallback(entry, booster.id);
+        if (
+          (booster.id === "MISTER_CONSISTENT" &&
+            meta?.unavailable?.includes("kast")) ||
+          (booster.id === "AIM_BOT" && meta?.unavailable?.includes("headshots"))
+        )
+          return null;
+        const values = entry.maps.map((m) => {
+          const details = meta?.mapDetails?.[m.mapNumber];
+          const known =
+            fromMap ||
+            fields[booster.id]?.every((k) => details?.[k] !== undefined);
+          const hit = evaluateBoosterOnMap(booster.id, m);
+          return known || hit ? hit : null;
+        });
+        if (values.includes(true)) return true;
+        if (booster.id === "CLUTCH" && entry.stat.clutches > 0) return true;
+        return values.includes(null) ? null : false;
+      })
+      .filter((v) => v !== null);
     const supported = fromMap || evaluable.length > 0;
-    const triggered = supported
-      ? evaluable.filter((entry) =>
-          fromMap && entry.maps.length
-            ? entry.maps.some((map) => evaluateBoosterOnMap(booster.id, map))
-            : fallback(entry, booster.id),
-        ).length
-      : 0;
+    const triggered = evaluable.filter(Boolean).length;
     rates[booster.id] = {
       supported,
       sample: supported
@@ -116,6 +167,15 @@ function teamWon(match: MatchDTO, teamId: number): boolean {
   return false;
 }
 
+export const analysisRoles = [
+  ...FANTASY_ROLES,
+  {
+    id: "classicClutch",
+    label: "Clutch · Clássica",
+    majorRule: "Ganha pelo menos um 1vX",
+    minorRule: "Até 14 mortes e rating ≥ 1,05",
+  },
+];
 export function buildRoleResults(
   stat: MatchStatLineDTO,
   match: MatchDTO,
@@ -123,25 +183,34 @@ export function buildRoleResults(
   const input = toStatLineInput(stat);
   const won = teamWon(match, stat.teamId);
   const results: Record<string, RoleScoreDTO> = {};
-  for (const role of FANTASY_ROLES) {
-    const result = evaluateHltvRoleBonus(
-      role.id,
-      input,
-      {
-        ...stat.roleMetrics,
-        roundsPlayed:
-          stat.roleMetrics?.roundsPlayed ||
-          (match.bestOf === 1 ? match.roundsA + match.roundsB : 0),
-      },
-      {
-        won,
-        bestOf: match.bestOf,
-        scoreA: match.scoreA,
-        scoreB: match.scoreB,
-        roundsA: match.roundsA,
-        roundsB: match.roundsB,
-      },
-    );
+  for (const role of analysisRoles) {
+    const result =
+      role.id === "classicClutch"
+        ? stat.roleMetrics?.unavailable?.includes("clutchesWon")
+          ? {
+              points: 0,
+              tier: "none" as const,
+              reason: "Sem dados para avaliar a role",
+            }
+          : evaluateLegacyRoleBonus("Clutch", input, won)
+        : evaluateHltvRoleBonus(
+            role.id,
+            input,
+            {
+              ...stat.roleMetrics,
+              roundsPlayed:
+                stat.roleMetrics?.roundsPlayed ||
+                (match.bestOf === 1 ? match.roundsA + match.roundsB : 0),
+            },
+            {
+              won,
+              bestOf: match.bestOf,
+              scoreA: match.scoreA,
+              scoreB: match.scoreB,
+              roundsA: match.roundsA,
+              roundsB: match.roundsB,
+            },
+          );
     results[role.id] = {
       points: result.points,
       tier: result.tier,
@@ -155,14 +224,14 @@ export function buildRoleRates(
   history: readonly PlayerMatchHistory[],
 ): Record<string, RoleRateDTO> {
   const counts = new Map(
-    FANTASY_ROLES.map((role) => [
+    analysisRoles.map((role) => [
       role.id,
       { major: 0, minor: 0, penalty: 0, none: 0 },
     ]),
   );
   for (const entry of history) {
     const results = buildRoleResults(entry.stat, entry.match);
-    for (const role of FANTASY_ROLES) {
+    for (const role of analysisRoles) {
       const result = results[role.id];
       const count = counts.get(role.id);
       if (
@@ -175,7 +244,7 @@ export function buildRoleRates(
     }
   }
   const rates: Record<string, RoleRateDTO> = {};
-  for (const role of FANTASY_ROLES) {
+  for (const role of analysisRoles) {
     const count = counts.get(role.id) ?? {
       major: 0,
       minor: 0,
@@ -203,6 +272,14 @@ export function buildPowerPlayers(
     const history = historyByPlayer.get(identity.playerId) ?? [];
     return {
       ...identity,
+      clutchWins: history.some((h) => h.stat.roleMetrics?.duels)
+        ? Array.from({ length: 5 }, (_, i) =>
+            history.reduce(
+              (s, h) => s + (h.stat.roleMetrics?.duels?.wins[i] ?? 0),
+              0,
+            ),
+          )
+        : undefined,
       boosterRates: buildBoosterRates(history),
       roleRates: buildRoleRates(history),
     };
@@ -210,6 +287,10 @@ export function buildPowerPlayers(
 }
 
 export interface CitoParsedMapPlayer {
+  sourceId?: string;
+  sourceTeamId?: string;
+  extra: Extra;
+  missing: string[];
   playerName: string;
   teamName: string;
   kills: number;
@@ -303,7 +384,23 @@ export function parseCitoMapsPayload(value: unknown): CitoParsedMap[] {
       const headshots =
         count(stat?.headshots, 127) ??
         Math.round(kills * (normalizeKast(stat?.headshotPercent) ?? 0));
+      const extra = readExtra(stat ?? {});
+      const assists = count(stat?.assists, 127);
+      if (
+        assists !== null &&
+        extra.flashAssists !== undefined &&
+        assists >= extra.flashAssists
+      )
+        extra.damageAssists ??= assists - extra.flashAssists;
       players.push({
+        extra,
+        sourceId: text(stat?.playerId, 100) ?? undefined,
+        sourceTeamId: text(stat?.teamId, 100) ?? undefined,
+        missing: ["firstKills", "rating", "kast", "headshots"].filter(
+          (k) =>
+            stat?.[k] == null &&
+            !(k === "headshots" && stat?.headshotPercent != null),
+        ),
         playerName,
         teamName,
         kills,
@@ -317,7 +414,7 @@ export function parseCitoMapsPayload(value: unknown): CitoParsedMap[] {
         firstDeaths: count(stat?.firstDeaths, 127) ?? 0,
         flashAssists: count(stat?.flashAssists, 127) ?? 0,
         multiKills: count(stat?.multiKills, 127) ?? 0,
-        clutches: count(stat?.clutches, 127) ?? 0,
+        clutches: extra.clutchesWon ?? 0,
       });
     }
     if (players.length === 0) continue;

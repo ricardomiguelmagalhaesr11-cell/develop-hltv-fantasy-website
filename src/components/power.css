@@ -936,3 +936,14 @@
     margin-bottom: 10px;
   }
 }
+
+.duel-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:14px 0;color:#98b2d5;text-align:center;font-size:12px}
+.duel-grid>div{background:#0c1524;border:1px solid #25374f;padding:8px 0;border-radius:7px}
+.duel-grid b{display:block;font-size:14px;margin-top:4px;color:#edf3ff}
+.rate-details summary{cursor:pointer;color:#76aeff;font-size:12px;margin:5px 0}
+.pv-panel .pv-tabs{gap:clamp(17px,2vw,31px)}
+.pv-card .portrait{filter:drop-shadow(0px 4px 13px #060d1c52);}
+.pv .pv-scroll tbody tr:hover{background:#1a2940}
+.pv .pv-scroll tbody tr:hover td:last-child{color:#70acff}
+.pv-card strong svg{stroke-width:2.3}
+.pv-panel .pv-tabs button:hover,.pv-controls label:hover{border-color:#415675}
